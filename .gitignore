@@ -1,0 +1,46 @@
+# Variables de entorno y claves API (NUNCA subir al repositorio)
+.env
+*.env
+
+# Base de datos local (cada instalación tiene la suya)
+*.db
+*.sqlite
+*.sqlite3
+
+# Caché de Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+.Python
+
+# Entornos virtuales
+venv/
+env/
+ENV/
+.venv/
+
+# IDE y herramientas
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Logs y temporales
+*.log
+*.tmp
+*.bak
+
+# Archivos temporales de Word/Office
+~$*
+
+# Base de datos local
+*.db
+*.sqlite
+*.sqlite3
+
+# Streamlit cache local
+.streamlit/secrets.toml
