@@ -179,22 +179,25 @@ if st.session_state.current_user is None:
                     st.error("Credenciales inválidas. Revisa tu email y contraseña.")
 
             st.write("")
-            st.markdown("###### **Accesos Rápidos de Demostración:**")
-            col_d1, col_d2 = st.columns(2)
-            with col_d1:
-                if st.button("🟢 Probar como Abogado PRO", use_container_width=True):
-                    st.session_state.current_user = authenticate_user("abogado@estudio.com.ar", "pro123")
-                    st.rerun()
-                if st.button("🔵 Probar como Trial Gratuito", use_container_width=True):
-                    st.session_state.current_user = authenticate_user("trial@estudio.com.ar", "trial123")
-                    st.rerun()
-            with col_d2:
-                if st.button("🔴 Probar como Suscripción Vencida", use_container_width=True):
-                    st.session_state.current_user = authenticate_user("vencido@estudio.com.ar", "vencido123")
-                    st.rerun()
-                if st.button("🛡️ Probar como Administrador", use_container_width=True):
-                    st.session_state.current_user = authenticate_user("admin@legalia.com.ar", "admin123")
-                    st.rerun()
+            # Accesos rápidos de demostración: solo visibles para el administrador
+            # (se muestra un hint pequeño oculto para evitar confundir a abogados reales)
+            with st.expander("🔧 Acceso de Administrador / Demo", expanded=False):
+                st.caption("⚠️ Estos accesos son solo para pruebas internas.")
+                col_d1, col_d2 = st.columns(2)
+                with col_d1:
+                    if st.button("🟢 Probar como Abogado PRO", use_container_width=True):
+                        st.session_state.current_user = authenticate_user("abogado@estudio.com.ar", "pro123")
+                        st.rerun()
+                    if st.button("🔵 Probar como Trial Gratuito", use_container_width=True):
+                        st.session_state.current_user = authenticate_user("trial@estudio.com.ar", "trial123")
+                        st.rerun()
+                with col_d2:
+                    if st.button("🔴 Probar como Suscripción Vencida", use_container_width=True):
+                        st.session_state.current_user = authenticate_user("vencido@estudio.com.ar", "vencido123")
+                        st.rerun()
+                    if st.button("🛡️ Probar como Administrador", use_container_width=True):
+                        st.session_state.current_user = authenticate_user("admin@legalia.com.ar", "admin123")
+                        st.rerun()
 
         with tab_registro:
             st.markdown("##### Regístrate y comienza tu prueba sin cargo")
@@ -535,6 +538,24 @@ with tabs_principales[0]:
 
                 if not doc:
                     st.info("👈 Por favor selecciona un fallo en la pestaña anterior y haz clic en **'Abrir en Copiloto Legal'**.")
+                elif not sub_status["has_access"]:
+                    # SUSCRIPCIÓN VENCIDA / TRIAL AGOTADO: bloquear fallo completo
+                    st.markdown(f"""
+                    <div class='legal-card'>
+                        <div style='display: flex; justify-content: space-between; align-items: center;'>
+                            <span class='badge-organo'>{doc.get('organo') or 'Poder Judicial de Jujuy'}</span>
+                            <span class='badge-fecha'>📅 {doc.get('fecha', '')[:10]}</span>
+                        </div>
+                        <h3 style='margin-top: 10px; margin-bottom: 6px; color: #1E293B;'>
+                            Expediente N° {doc.get('serie', '')}-{doc.get('numero_expediente', '')}/{doc.get('anio', '')}
+                        </h3>
+                        <p style='color:#6B7280; font-style:italic;'>
+                            🔒 El texto completo, el análisis doctrinal y la redacción de escritos están bloqueados.
+                            Renueva tu membresía para acceder.
+                        </p>
+                    </div>
+                    """, unsafe_allow_html=True)
+                    mostrar_paywall(sub_status["message"], sufijo="detalle")
                 else:
                     st.markdown(f"""
                     <div class='legal-card'>
@@ -703,15 +724,53 @@ if es_admin:
         st.markdown("---")
         st.markdown("#### Lista de Clientes Registrados")
 
-        st.table([
-            {k: u.get(k, "") for k in ["id", "nombre_completo", "estudio_juridico", "email", "plan", "fecha_vencimiento", "consultas_realizadas", "activo"]}
-            for u in usuarios
-        ])
+        # Tabla HTML para mejor visualización en admin
+        tabla_adm = """
+        <style>
+        .tabla-admin { width:100%; border-collapse:collapse; font-size:0.82rem; }
+        .tabla-admin th { background:#1E3A8A; color:white; padding:7px 10px; text-align:left; white-space:nowrap; }
+        .tabla-admin td { padding:6px 10px; border-bottom:1px solid #E5E7EB; vertical-align:middle; }
+        .tabla-admin tr:hover td { background:#F0F9FF; }
+        .badge-pro { background:#D1FAE5; color:#065F46; padding:2px 7px; border-radius:10px; font-size:0.78rem; font-weight:600; }
+        .badge-trial { background:#DBEAFE; color:#1E40AF; padding:2px 7px; border-radius:10px; font-size:0.78rem; }
+        .badge-vencido { background:#FEE2E2; color:#991B1B; padding:2px 7px; border-radius:10px; font-size:0.78rem; }
+        .badge-promo { background:#FEF3C7; color:#92400E; padding:2px 7px; border-radius:10px; font-size:0.78rem; font-weight:600; }
+        </style>
+        <table class='tabla-admin'>
+        <tr><th>#</th><th>Nombre</th><th>Estudio</th><th>Email</th><th>Plan</th><th>Vencimiento</th><th>Consultas</th><th>Precio Especial</th><th>Nota</th><th>Activo</th></tr>
+        """
+        for u in usuarios:
+            plan_val = u.get("plan", "")
+            if "pro" in plan_val:
+                plan_badge = f"<span class='badge-pro'>{plan_val}</span>"
+            elif "vencido" in plan_val:
+                plan_badge = f"<span class='badge-vencido'>{plan_val}</span>"
+            else:
+                plan_badge = f"<span class='badge-trial'>{plan_val}</span>"
+            precio = u.get("precio_especial") or ""
+            precio_html = f"<span class='badge-promo'>{precio}</span>" if precio else "-"
+            nota = u.get("nota_admin") or "-"
+            activo_txt = "✅" if u.get("activo") else "🚫"
+            venc = (u.get("fecha_vencimiento") or "")[:10]
+            tabla_adm += f"""<tr>
+            <td>{u.get('id','')}</td>
+            <td><b>{u.get('nombre_completo','')}</b></td>
+            <td>{u.get('estudio_juridico','') or '-'}</td>
+            <td style='font-size:0.78rem'>{u.get('email','')}</td>
+            <td>{plan_badge}</td>
+            <td>{venc}</td>
+            <td style='text-align:center'>{u.get('consultas_realizadas',0)}</td>
+            <td>{precio_html}</td>
+            <td style='font-size:0.78rem;color:#6B7280'>{nota}</td>
+            <td style='text-align:center'>{activo_txt}</td>
+            </tr>"""
+        tabla_adm += "</table>"
+        st.markdown(tabla_adm, unsafe_allow_html=True)
 
         st.markdown("---")
         st.markdown("#### Gestión y Renovación Manual de Membresía")
 
-        col_u, col_plan, col_dias, col_btn_adm = st.columns([3, 2, 2, 2])
+        col_u, col_plan, col_dias = st.columns([3, 2, 2])
         with col_u:
             opciones_u = {f"{u['nombre_completo']} ({u['email']})": u["id"] for u in usuarios if u["rol"] != "admin"}
             if opciones_u:
@@ -719,18 +778,37 @@ if es_admin:
                 user_id_sel = opciones_u[user_sel_label]
             else:
                 user_id_sel = None
-
         with col_plan:
             nuevo_plan = st.selectbox("Asignar Plan:", ["pro_mensual", "estudio_pro", "trial_gratis", "vencido"])
-
         with col_dias:
             dias_ext = st.number_input("Días de Vigencia:", min_value=1, max_value=365, value=30)
 
+        # Fila de promoción
+        col_promo, col_nota = st.columns([2, 3])
+        with col_promo:
+            precio_esp = st.text_input(
+                "💰 Precio Especial / Promoción:",
+                placeholder="Ej: Lanzamiento 50% → $19.000",
+                help="Texto libre que quedará visible en el perfil del cliente (ej: 'Precio lanzamiento 50% primer mes')"
+            )
+        with col_nota:
+            nota_adm = st.text_input(
+                "📝 Nota interna (solo la ve el admin):",
+                placeholder="Ej: Referido por Estudio López, acordar renovación en dic."
+            )
+
+        col_act, col_btn_adm = st.columns([1, 2])
+        with col_act:
+            desactivar = st.checkbox("Desactivar cuenta (bloquear acceso)", value=False)
         with col_btn_adm:
             st.write("")
-            st.write("")
-            if st.button("💾 Actualizar Membresía", type="primary", use_container_width=True):
+            if st.button("💾 Guardar Cambios de Membresía", type="primary", use_container_width=True):
                 if user_id_sel:
-                    admin_update_user(user_id_sel, nuevo_plan, dias_ext, activo=1)
-                    st.success("Membresía actualizada con éxito.")
+                    admin_update_user(
+                        user_id_sel, nuevo_plan, dias_ext,
+                        activo=0 if desactivar else 1,
+                        precio_especial=precio_esp.strip() or None,
+                        nota_admin=nota_adm.strip() or None
+                    )
+                    st.success("✅ Membresía actualizada con éxito.")
                     st.rerun()

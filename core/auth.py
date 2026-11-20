@@ -34,9 +34,20 @@ def init_db():
         fecha_vencimiento TEXT NOT NULL,
         consultas_realizadas INTEGER DEFAULT 0,
         consultas_limite INTEGER DEFAULT 10,
-        activo INTEGER DEFAULT 1
+        activo INTEGER DEFAULT 1,
+        precio_especial TEXT DEFAULT NULL,
+        nota_admin TEXT DEFAULT NULL
     );
     """)
+    # Migración: agregar columnas si la tabla ya existe y no las tiene
+    try:
+        cursor.execute("ALTER TABLE usuarios ADD COLUMN precio_especial TEXT DEFAULT NULL")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE usuarios ADD COLUMN nota_admin TEXT DEFAULT NULL")
+    except Exception:
+        pass
 
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS logs_consultas (
@@ -309,17 +320,18 @@ def get_all_users() -> List[Dict[str, Any]]:
     conn.close()
     return [dict(r) for r in rows]
 
-def admin_update_user(user_id: int, plan: str, dias_extension: int, activo: int = 1) -> bool:
-    """Permite al administrador renovar o extender la membresía de un cliente."""
+def admin_update_user(user_id: int, plan: str, dias_extension: int, activo: int = 1,
+                      precio_especial: str = None, nota_admin: str = None) -> bool:
+    """Permite al administrador renovar o extender la membresía de un cliente, con precio y nota opcionales."""
     conn = get_db_connection()
     cursor = conn.cursor()
     nueva_fecha_venc = (datetime.now() + timedelta(days=dias_extension)).strftime("%Y-%m-%d %H:%M:%S")
 
     cursor.execute("""
     UPDATE usuarios
-    SET plan = ?, fecha_vencimiento = ?, activo = ?
+    SET plan = ?, fecha_vencimiento = ?, activo = ?, precio_especial = ?, nota_admin = ?
     WHERE id = ?
-    """, (plan, nueva_fecha_venc, activo, user_id))
+    """, (plan, nueva_fecha_venc, activo, precio_especial, nota_admin, user_id))
 
     conn.commit()
     conn.close()
