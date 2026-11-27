@@ -294,7 +294,7 @@ with st.sidebar:
 
         selected_model = st.selectbox(
             "Modelo Gemini:",
-            ["gemini-2.0-flash", "gemini-2.0-flash-exp", "gemini-1.5-flash", "gemini-1.5-pro"],
+            ["gemini-3.8-flash", "gemini-2.0-flash-exp", "gemini-1.5-flash", "gemini-1.5-pro"],
             index=0
         )
         if selected_model != ai.model_name:
