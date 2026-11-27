@@ -24,7 +24,7 @@ GET_TIPOS_DOC_URL    = JUJUY_API_BASE + "tipos_documento/public/getAllPublic"
 
 # Configuración de IA (Google Gemini)
 GEMINI_API_KEY      = _get_secret("GEMINI_API_KEY")
-DEFAULT_GEMINI_MODEL = _get_secret("GEMINI_MODEL", "gemini-2.5-flash")
+DEFAULT_GEMINI_MODEL = _get_secret("GEMINI_MODEL", "gemini-2.0-flash")
 
 # Headers HTTP estándar para simular peticiones legítimas del navegador
 DEFAULT_HEADERS = {

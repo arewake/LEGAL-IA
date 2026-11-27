@@ -275,23 +275,30 @@ with st.sidebar:
 
     # Configuración de IA (Google Gemini)
     with st.expander("⚙️ **Motor de IA (Gemini)**", expanded=False):
+        # Mostrar estado actual de la clave
+        if ai.is_configured():
+            st.success("✅ IA configurada y lista")
+        else:
+            st.warning("⚠️ API Key no cargada — ingresala aquí si persiste el problema")
+
         user_key = st.text_input(
-            "API Key de Gemini:",
-            value=st.session_state.gemini_key,
+            "API Key de Gemini (opcional, si ya está en Secrets):",
+            value="",
             type="password",
-            help="Obtenla gratis en aistudio.google.com"
+            help="Solo necesaria si la IA no funciona. Obtenela gratis en aistudio.google.com"
         )
-        if user_key != st.session_state.gemini_key:
-            st.session_state.gemini_key = user_key
-            ai.set_api_key(user_key)
-            st.success("API Key actualizada")
+        if user_key and user_key.strip() and user_key != st.session_state.gemini_key:
+            st.session_state.gemini_key = user_key.strip()
+            ai.set_api_key(user_key.strip())
+            st.success("✅ API Key actualizada para esta sesión")
 
         selected_model = st.selectbox(
-            "Modelo:",
-            ["gemini-2.5-flash", "gemini-1.5-pro", "gemini-1.5-flash"],
+            "Modelo Gemini:",
+            ["gemini-2.0-flash", "gemini-2.0-flash-exp", "gemini-1.5-flash", "gemini-1.5-pro"],
             index=0
         )
-        ai.model_name = selected_model
+        if selected_model != ai.model_name:
+            ai.model_name = selected_model
 
     st.markdown("#### 🔍 **Filtros de Búsqueda**")
 
