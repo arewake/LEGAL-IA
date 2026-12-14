@@ -1,6 +1,18 @@
 import os
+import time
 from typing import Dict, Any, List, Optional
 from config import GEMINI_API_KEY, DEFAULT_GEMINI_MODEL
+
+# Orden de respaldo automático si el modelo principal está saturado (503/504) o no disponible (404)
+MODELOS_RESPALDO = [
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.5-flash",
+    "gemini-flash-latest",
+]
 
 class LegalAIAssistant:
     """
@@ -17,7 +29,11 @@ class LegalAIAssistant:
         if self.api_key and self.api_key.strip():
             try:
                 from google import genai
-                self.client = genai.Client(api_key=self.api_key.strip())
+                # Timeout de 25s por intento para evitar esperas eternas si un modelo está saturado
+                self.client = genai.Client(
+                    api_key=self.api_key.strip(),
+                    http_options={"timeout": 25000},
+                )
             except Exception as e:
                 print(f"Error inicializando Google GenAI Client: {e}")
                 self.client = None
@@ -38,18 +54,47 @@ class LegalAIAssistant:
                 "2. Puedes obtenerla gratis en [Google AI Studio](https://aistudio.google.com/app/apikey) con tu cuenta de Google."
             )
 
-        try:
-            response = self.client.models.generate_content(
-                model=self.model_name,
-                contents=prompt,
-                config={
-                    "system_instruction": system_instruction,
-                    "temperature": 0.2, # Baja temperatura para máxima precisión jurídica y evitar alucinaciones
-                }
-            )
-            return response.text or "No se pudo generar respuesta del modelo."
-        except Exception as e:
-            return f"❌ **Error al consultar a Gemini**: {str(e)}"
+        # Construir lista ordenada: primero el modelo elegido, luego respaldos sin duplicar
+        candidatos = [self.model_name] + [m for m in MODELOS_RESPALDO if m != self.model_name]
+        ultimo_error = ""
+
+        for modelo in candidatos:
+            # Hasta 2 intentos por modelo ante saturación temporal (503 / 429)
+            for intento in range(2):
+                try:
+                    response = self.client.models.generate_content(
+                        model=modelo,
+                        contents=prompt,
+                        config={
+                            "system_instruction": system_instruction,
+                            "temperature": 0.2, # Baja temperatura para máxima precisión jurídica y evitar alucinaciones
+                        }
+                    )
+                    if response and response.text:
+                        return response.text
+                    ultimo_error = "Respuesta vacía del modelo."
+                except Exception as e:
+                    ultimo_error = str(e)
+                    err_upper = ultimo_error.upper()
+                    # Si el modelo no existe (404) o superó el tiempo límite (504), pasar directo al respaldo
+                    if any(k in err_upper for k in ("404", "NOT_FOUND", "504", "DEADLINE_EXCEEDED")):
+                        break
+                    # Si es saturación temporal (503/429) y queda reintento en este modelo, esperar breve
+                    if intento == 0 and any(k in err_upper for k in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED")):
+                        time.sleep(1.5)
+                        continue
+                    # Si falló también el segundo intento por saturación/cuota, probar siguiente modelo
+                    if any(k in err_upper for k in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED")):
+                        break
+                    # Otros errores (ej. API key inválida, permisos): no tiene sentido seguir probando modelos
+                    return f"❌ **Error al consultar a Gemini**: {ultimo_error}"
+
+        return (
+            "❌ **Los servidores de Google Gemini están momentáneamente saturados (503).**\n\n"
+            "Se reintentó automáticamente con los modelos de respaldo sin éxito. "
+            "Por favor aguarda unos segundos y vuelve a intentarlo (esta consulta **no** se descontó de tu saldo).\n\n"
+            f"*Detalle técnico:* `{ultimo_error[:300]}`"
+        )
 
     def sintetizar_holding(self, doc: Dict[str, Any]) -> str:
         """

@@ -9,9 +9,13 @@ def _get_secret(key: str, default: str = "") -> str:
     """Lee un valor desde Streamlit Secrets (cloud) o variable de entorno (local)."""
     try:
         import streamlit as st
-        return st.secrets.get(key, os.getenv(key, default))
+        if key in st.secrets and st.secrets[key]:
+            return str(st.secrets[key])
+        if "secrets" in st.secrets and key in st.secrets["secrets"] and st.secrets["secrets"][key]:
+            return str(st.secrets["secrets"][key])
     except Exception:
-        return os.getenv(key, default)
+        pass
+    return os.getenv(key, default)
 
 # URLs del Sistema Judicial de Jujuy
 JUJUY_API_BASE = "https://jurisprudencia.justiciajujuy.gov.ar/endpoints/jurisprudencia/"
@@ -24,7 +28,7 @@ GET_TIPOS_DOC_URL    = JUJUY_API_BASE + "tipos_documento/public/getAllPublic"
 
 # Configuración de IA (Google Gemini)
 GEMINI_API_KEY      = _get_secret("GEMINI_API_KEY")
-DEFAULT_GEMINI_MODEL = _get_secret("GEMINI_MODEL", "gemini-3.8-flash")
+DEFAULT_GEMINI_MODEL = _get_secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 # Headers HTTP estándar para simular peticiones legítimas del navegador
 DEFAULT_HEADERS = {

@@ -105,6 +105,9 @@ if "gemini_key" not in st.session_state:
 
 if "ai_assistant" not in st.session_state:
     st.session_state.ai_assistant = LegalAIAssistant(api_key=st.session_state.gemini_key)
+elif not st.session_state.ai_assistant.is_configured() and GEMINI_API_KEY:
+    st.session_state.gemini_key = GEMINI_API_KEY
+    st.session_state.ai_assistant.set_api_key(GEMINI_API_KEY)
 
 if "search_results" not in st.session_state:
     st.session_state.search_results = None
@@ -292,10 +295,22 @@ with st.sidebar:
             ai.set_api_key(user_key.strip())
             st.success("✅ API Key actualizada para esta sesión")
 
+        modelos_disponibles = [
+            "gemini-3.5-flash-lite",
+            "gemini-flash-lite-latest",
+            "gemini-3.1-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-3.7-flash",
+            "gemini-3.5-flash",
+            "gemini-flash-latest",
+            "gemini-pro-latest",
+        ]
+        default_idx = modelos_disponibles.index(ai.model_name) if ai.model_name in modelos_disponibles else 0
         selected_model = st.selectbox(
             "Modelo Gemini:",
-            ["gemini-3.8-flash", "gemini-2.0-flash-exp", "gemini-1.5-flash", "gemini-1.5-pro"],
-            index=0
+            modelos_disponibles,
+            index=default_idx,
+            help="Si el modelo elegido está saturado, el sistema cambia automáticamente a uno de respaldo."
         )
         if selected_model != ai.model_name:
             ai.model_name = selected_model
@@ -611,10 +626,17 @@ with tabs_principales[0]:
                             if st.button("⚡ Generar Análisis Doctrinal y Holding", key="btn_holding", type="primary"):
                                 with st.spinner("Analizando considerandos y ratio decidendi con Gemini..."):
                                     analisis = ai.sintetizar_holding(doc)
-                                    record_user_query(current_user["id"], "holding", str(doc.get("id_documento")))
-                                    st.session_state["holding_cache_" + str(doc.get("id_documento"))] = analisis
+                                    if analisis.startswith(("❌", "⚠️")):
+                                        st.session_state["holding_err_" + str(doc.get("id_documento"))] = analisis
+                                    else:
+                                        st.session_state.pop("holding_err_" + str(doc.get("id_documento")), None)
+                                        record_user_query(current_user["id"], "holding", str(doc.get("id_documento")))
+                                        st.session_state["holding_cache_" + str(doc.get("id_documento"))] = analisis
                                     st.rerun()
 
+                            err_holding = st.session_state.get("holding_err_" + str(doc.get("id_documento")))
+                            if err_holding:
+                                st.error(err_holding)
                             cache_holding = st.session_state.get("holding_cache_" + str(doc.get("id_documento")))
                             if cache_holding:
                                 st.markdown(cache_holding)
@@ -641,10 +663,17 @@ with tabs_principales[0]:
                                 else:
                                     with st.spinner("Evaluando viabilidad jurídica con Gemini..."):
                                         est_resp = ai.analizar_postura_estratégica(doc, caso_abogado_input, rol_abogado)
-                                        record_user_query(current_user["id"], "estrategia", str(doc.get("id_documento")))
-                                        st.session_state["estrategia_cache_" + str(doc.get("id_documento"))] = est_resp
+                                        if est_resp.startswith(("❌", "⚠️")):
+                                            st.session_state["estrategia_err_" + str(doc.get("id_documento"))] = est_resp
+                                        else:
+                                            st.session_state.pop("estrategia_err_" + str(doc.get("id_documento")), None)
+                                            record_user_query(current_user["id"], "estrategia", str(doc.get("id_documento")))
+                                            st.session_state["estrategia_cache_" + str(doc.get("id_documento"))] = est_resp
                                         st.rerun()
 
+                            err_est = st.session_state.get("estrategia_err_" + str(doc.get("id_documento")))
+                            if err_est:
+                                st.error(err_est)
                             cache_est = st.session_state.get("estrategia_cache_" + str(doc.get("id_documento")))
                             if cache_est:
                                 st.markdown(cache_est)
@@ -670,10 +699,17 @@ with tabs_principales[0]:
                             if st.button("✍️ Redactar Capítulo Procesal", key="btn_redactar", type="primary"):
                                 with st.spinner("Redactando texto forense con citas judiciales exactas..."):
                                     redaccion = ai.redactar_escrito_juridico(doc, tipo_escrito, tesis_input or "Aplicación de jurisprudencia")
-                                    record_user_query(current_user["id"], "redaccion", str(doc.get("id_documento")))
-                                    st.session_state["redactor_cache_" + str(doc.get("id_documento"))] = redaccion
+                                    if redaccion.startswith(("❌", "⚠️")):
+                                        st.session_state["redactor_err_" + str(doc.get("id_documento"))] = redaccion
+                                    else:
+                                        st.session_state.pop("redactor_err_" + str(doc.get("id_documento")), None)
+                                        record_user_query(current_user["id"], "redaccion", str(doc.get("id_documento")))
+                                        st.session_state["redactor_cache_" + str(doc.get("id_documento"))] = redaccion
                                     st.rerun()
 
+                            err_red = st.session_state.get("redactor_err_" + str(doc.get("id_documento")))
+                            if err_red:
+                                st.error(err_red)
                             cache_red = st.session_state.get("redactor_cache_" + str(doc.get("id_documento")))
                             if cache_red:
                                 st.markdown(cache_red)
@@ -703,9 +739,12 @@ with tabs_principales[0]:
                                 with st.chat_message("assistant"):
                                     with st.spinner("Consultando los considerandos del fallo..."):
                                         resp_chat = ai.chat_con_sentencia(doc, pregunta_user, st.session_state.chat_history)
-                                        record_user_query(current_user["id"], "chat", str(doc.get("id_documento")))
-                                        st.markdown(resp_chat)
-                                        st.session_state.chat_history.append({"role": "assistant", "content": resp_chat})
+                                        if resp_chat.startswith(("❌", "⚠️")):
+                                            st.error(resp_chat)
+                                        else:
+                                            record_user_query(current_user["id"], "chat", str(doc.get("id_documento")))
+                                            st.markdown(resp_chat)
+                                            st.session_state.chat_history.append({"role": "assistant", "content": resp_chat})
 
 
 # ==============================================================================
