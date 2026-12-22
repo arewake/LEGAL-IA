@@ -26,6 +26,12 @@ GET_ORGANOS_URL      = JUJUY_API_BASE + "search/organos?permisos=1"
 GET_COMPETENCIAS_URL = JUJUY_API_BASE + "competencias/public/getAllPublic"
 GET_TIPOS_DOC_URL    = JUJUY_API_BASE + "tipos_documento/public/getAllPublic"
 
+# URLs del Sistema Argentino de Información Jurídica (SAIJ) y CSJN
+SAIJ_BASE_URL        = "https://www.saij.gob.ar"
+SAIJ_SEARCH_URL      = SAIJ_BASE_URL + "/busqueda"
+SAIJ_DOCUMENT_URL    = SAIJ_BASE_URL + "/view-document"
+SAIJ_DOWNLOAD_URL    = SAIJ_BASE_URL + "/descarga-archivo"
+
 # Configuración de IA (Google Gemini)
 GEMINI_API_KEY      = _get_secret("GEMINI_API_KEY")
 DEFAULT_GEMINI_MODEL = _get_secret("GEMINI_MODEL", "gemini-3.5-flash-lite")

@@ -1,7 +1,9 @@
 import streamlit as st
 import json
+import html
 from typing import List, Dict, Any
 from core.api_client import JujuyJudicialClient
+from core.saij_client import CSJNClient, SAIJClient
 from core.ai_assistant import LegalAIAssistant
 from core.auth import (
     authenticate_user,
@@ -65,6 +67,33 @@ st.markdown("""
         display: inline-block;
         margin-bottom: 4px;
     }
+    .badge-fuente-jujuy {
+        background-color: #DBEAFE;
+        color: #1E40AF;
+        padding: 2px 8px;
+        border-radius: 10px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+    .badge-fuente-csjn {
+        background-color: #F3E8FF;
+        color: #6B21A8;
+        padding: 2px 8px;
+        border-radius: 10px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+    .badge-fuente-saij {
+        background-color: #D1FAE5;
+        color: #065F46;
+        padding: 2px 8px;
+        border-radius: 10px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        white-space: nowrap;
+    }
     .legal-card {
         background-color: #FAFAFA;
         border-radius: 8px;
@@ -100,6 +129,12 @@ if "current_user" not in st.session_state:
 if "api_client" not in st.session_state:
     st.session_state.api_client = JujuyJudicialClient()
 
+if "csjn_client" not in st.session_state:
+    st.session_state.csjn_client = CSJNClient()
+
+if "saij_client" not in st.session_state:
+    st.session_state.saij_client = SAIJClient()
+
 if "gemini_key" not in st.session_state:
     st.session_state.gemini_key = GEMINI_API_KEY
 
@@ -119,6 +154,8 @@ if "chat_history" not in st.session_state:
     st.session_state.chat_history = []
 
 client: JujuyJudicialClient = st.session_state.api_client
+csjn_client: CSJNClient = st.session_state.csjn_client
+saij_client: SAIJClient = st.session_state.saij_client
 ai: LegalAIAssistant = st.session_state.ai_assistant
 
 # Función auxiliar para parsear tesauros de forma segura
@@ -317,6 +354,19 @@ with st.sidebar:
 
     st.markdown("#### 🔍 **Filtros de Búsqueda**")
 
+    st.markdown("**Buscar en:**")
+    src_jujuy = st.checkbox("🏛️ Poder Judicial de Jujuy", value=True, key="src_jujuy")
+    src_csjn = st.checkbox("⚖️ Corte Suprema de Justicia de la Nación (CSJN)", value=True, key="src_csjn")
+    src_saij = st.checkbox("📚 Doctrina y Normativa SAIJ", value=False, key="src_saij")
+
+    saij_tipo = "Todos (Normativa, Doctrina y Fallos)"
+    if src_saij:
+        saij_tipo = st.selectbox(
+            "Tipo de contenido SAIJ:",
+            list(SAIJClient.FACET_MAP.keys()),
+            index=0,
+        )
+
     palabras_input = st.text_input(
         "Términos jurídicos / Voces:",
         placeholder="Ej: despido injuria indemnizacion",
@@ -335,44 +385,127 @@ with st.sidebar:
         placeholder="Ej: daño moral por discriminación"
     )
 
-    fueros_map = cargar_fueros_map()
-    fuero_seleccionado = st.selectbox("Fuero / Jurisdicción:", list(fueros_map.keys()), index=0)
+    fuero_seleccionado = "Todos los Fueros"
+    organo_seleccionado = {"id": 0, "nombre": "Todos los Tribunales / Salas"}
+    num_expte = ""
+    if src_jujuy:
+        with st.expander("🏛️ **Filtros específicos de Jujuy**", expanded=False):
+            fueros_map = cargar_fueros_map()
+            fuero_seleccionado = st.selectbox("Fuero / Jurisdicción:", list(fueros_map.keys()), index=0)
 
-    organos_disponibles = [{"id": 0, "nombre": "Todos los Tribunales / Salas"}] + fueros_map[fuero_seleccionado]
-    organo_seleccionado = st.selectbox(
-        "Tribunal / Sala:",
-        options=organos_disponibles,
-        format_func=lambda x: x["nombre"],
-        index=0
-    )
+            organos_disponibles = [{"id": 0, "nombre": "Todos los Tribunales / Salas"}] + fueros_map[fuero_seleccionado]
+            organo_seleccionado = st.selectbox(
+                "Tribunal / Sala:",
+                options=organos_disponibles,
+                format_func=lambda x: x["nombre"],
+                index=0
+            )
+            num_expte = st.text_input("Expte N°:", placeholder="Ej: 275639")
+    else:
+        num_expte = st.text_input("Expte / Causa N° (opcional):", placeholder="Ej: 2474")
 
-    col_exp, col_anio = st.columns(2)
-    with col_exp:
-        num_expte = st.text_input("Expte N°:", placeholder="Ej: 275639")
-    with col_anio:
-        anio_val = st.text_input("Año:", placeholder="Ej: 2024")
+    anio_val = st.text_input("Año (opcional):", placeholder="Ej: 2024")
 
     buscar_btn = st.button("🔎 Buscar Jurisprudencia", type="primary", use_container_width=True)
 
-# --- EJECUCIÓN DE BÚSQUEDA ---
+# --- EJECUCIÓN DE BÚSQUEDA MULTI-FUENTE ---
 if buscar_btn:
-    keywords = [w.strip() for w in palabras_input.replace(",", " ").split() if w.strip()] if palabras_input else None
-    id_organo = organo_seleccionado["id"] if organo_seleccionado["id"] > 0 else None
-    anio_int = int(anio_val) if anio_val.strip().isdigit() else None
+    if not (src_jujuy or src_csjn or src_saij):
+        st.sidebar.warning("⚠️ Selecciona al menos una fuente de búsqueda (Jujuy, CSJN o SAIJ).")
+    else:
+        keywords = [w.strip() for w in palabras_input.replace(",", " ").split() if w.strip()] if palabras_input else None
+        id_organo = organo_seleccionado["id"] if organo_seleccionado["id"] > 0 else None
+        anio_int = int(anio_val) if anio_val.strip().isdigit() else None
 
-    with st.spinner("Consultando base de jurisprudencia judicial de Jujuy..."):
-        res = client.search_sentencias(
-            keywords=keywords,
-            filtro_palabras=filtro_palabras_val,
-            texto=texto_libre,
-            id_organo=id_organo,
-            anio=anio_int,
-            numero_expediente=num_expte,
-            limit=20
-        )
-        st.session_state.search_results = res
-        st.session_state.selected_doc = None
-        st.session_state.chat_history = []
+        fuentes_activas = sum([bool(src_jujuy), bool(src_csjn), bool(src_saij)])
+        limite_por_fuente = 20 if fuentes_activas == 1 else 12
+
+        listas_por_fuente: List[List[Dict[str, Any]]] = []
+        desglose: Dict[str, int] = {}
+        errores_fuentes: List[str] = []
+        total_global = 0
+
+        with st.spinner("Consultando fuentes jurídicas seleccionadas..."):
+            if src_jujuy:
+                res_j = client.search_sentencias(
+                    keywords=keywords,
+                    filtro_palabras=filtro_palabras_val,
+                    texto=texto_libre,
+                    id_organo=id_organo,
+                    anio=anio_int,
+                    numero_expediente=num_expte,
+                    limit=limite_por_fuente
+                )
+                tot_j = res_j.get("total", 0)
+                total_global += tot_j
+                desglose["🏛️ Jujuy"] = tot_j
+                if res_j.get("error"):
+                    errores_fuentes.append(f"Jujuy: {res_j['error']}")
+                j_items = []
+                for it in res_j.get("items", []):
+                    tes = parsear_tesauros(it.get("tesauros"))
+                    j_items.append({
+                        "fuente_id": "jujuy",
+                        "fuente_badge": "Jujuy",
+                        "id_documento": str(it.get("id_documento", "")),
+                        "expediente": f"{it.get('serie', '')}-{it.get('numero_expediente', '')}/{it.get('anio', '')}",
+                        "organo": str(it.get("organo") or "Poder Judicial de Jujuy"),
+                        "titulo_breve": ", ".join(tes[:5]) if tes else str(it.get("organo") or "-"),
+                        "fecha": (it.get("fecha") or "")[:10],
+                        "tesauros": tes,
+                        "url_oficial": "",
+                        "raw": it,
+                    })
+                listas_por_fuente.append(j_items)
+
+            if src_csjn:
+                res_c = csjn_client.search(
+                    keywords=keywords,
+                    filtro_palabras=filtro_palabras_val,
+                    texto=texto_libre,
+                    anio=anio_int,
+                    numero_expediente=num_expte,
+                    limit=limite_por_fuente
+                )
+                tot_c = res_c.get("total", 0)
+                total_global += tot_c
+                desglose["⚖️ CSJN"] = tot_c
+                if res_c.get("error"):
+                    errores_fuentes.append(f"CSJN: {res_c['error']}")
+                listas_por_fuente.append(res_c.get("items", []))
+
+            if src_saij:
+                res_s = saij_client.search(
+                    keywords=keywords,
+                    filtro_palabras=filtro_palabras_val,
+                    texto=texto_libre,
+                    tipo_contenido=saij_tipo,
+                    anio=anio_int,
+                    limit=limite_por_fuente
+                )
+                tot_s = res_s.get("total", 0)
+                total_global += tot_s
+                desglose["📚 SAIJ"] = tot_s
+                if res_s.get("error"):
+                    errores_fuentes.append(f"SAIJ: {res_s['error']}")
+                listas_por_fuente.append(res_s.get("items", []))
+
+            # Intercalar resultados de las fuentes seleccionadas para que todas tengan visibilidad
+            items_combinados: List[Dict[str, Any]] = []
+            max_len = max((len(lst) for lst in listas_por_fuente), default=0)
+            for idx in range(max_len):
+                for lst in listas_por_fuente:
+                    if idx < len(lst):
+                        items_combinados.append(lst[idx])
+
+            st.session_state.search_results = {
+                "total": total_global,
+                "desglose": desglose,
+                "items": items_combinados,
+                "errores": errores_fuentes,
+            }
+            st.session_state.selected_doc = None
+            st.session_state.chat_history = []
 
 
 # --- FUNCIÓN AUXILIAR DE PAYWALL ---
@@ -451,75 +584,96 @@ with tabs_principales[0]:
     results = st.session_state.search_results
 
     if results is None:
-        st.markdown("<h2 class='main-header'>⚖️ LEGAL IA | Análisis Jurisprudencial</h2>", unsafe_allow_html=True)
-        st.markdown("<p class='sub-header'>Bienvenido/a al copiloto de investigación y redacción jurídica oficial de Jujuy.</p>", unsafe_allow_html=True)
+        st.markdown("<h2 class='main-header'>⚖️ LEGAL IA | Suite Nacional de Inteligencia Jurídica</h2>", unsafe_allow_html=True)
+        st.markdown("<p class='sub-header'>Buscador integrado en tiempo real sobre Poder Judicial de Jujuy, Corte Suprema de Justicia de la Nación (CSJN) y SAIJ.</p>", unsafe_allow_html=True)
 
-        st.info("💡 **Ingresa términos jurídicos, fuero o número de expediente en el panel izquierdo y haz clic en 'Buscar Jurisprudencia'.**")
+        st.info("💡 **Marca en el panel izquierdo las fuentes que deseas consultar (Jujuy, CSJN y/o SAIJ), ingresa términos jurídicos y haz clic en 'Buscar Jurisprudencia'.**")
 
         col1, col2, col3 = st.columns(3)
         with col1:
             st.markdown("""
-            **1. Búsqueda Exhaustiva**
-            - Conexión oficial y en tiempo real a 377.000+ resoluciones.
-            - Filtro por fueros, salas, tribunales y fechas.
+            **1. Búsqueda Multi-Fuente**
+            - 🏛️ **Jujuy**: 377.000+ resoluciones provinciales.
+            - ⚖️ **CSJN**: Fallos completos y sumarios de la Corte Suprema.
+            - 📚 **SAIJ**: Leyes nacionales, doctrina y fallos federales.
             """)
         with col2:
             st.markdown("""
             **2. Criterio del Juez**
             - Extracción de la regla jurídica (*Ratio Decidendi*).
-            - Identificación de tendencias y valoración de pruebas.
+            - Lectura directa de sentencias y PDFs oficiales de CSJN.
             """)
         with col3:
             st.markdown("""
             **3. Redacción Forense**
             - Capítulos de jurisprudencia redactados a medida.
-            - Citas formales con Expte., Sala y Fecha exactas.
+            - Citas formales combinando fallos locales, CSJN y normativa nacional.
             """)
     else:
         total = results.get("total", 0)
         items = results.get("items", [])
+        desglose = results.get("desglose", {})
+        errores_res = results.get("errores", [])
 
-        st.markdown(f"#### Se encontraron **{total:,}** resoluciones vinculadas")
+        st.markdown(f"#### Se encontraron **{total:,}** documentos vinculados")
+        if desglose:
+            cols_des = st.columns(len(desglose))
+            for idx_d, (nombre_f, cant_f) in enumerate(desglose.items()):
+                cols_des[idx_d].metric(nombre_f, f"{cant_f:,}")
 
-        if total == 0:
-            st.warning("No se encontraron fallos con los filtros ingresados. Intenta ampliar los términos de búsqueda o cambiar el fuero.")
+        for err_msg in errores_res:
+            st.warning(f"⚠️ Aviso de conexión ({err_msg})")
+
+        if not items:
+            st.warning("No se encontraron resultados con los filtros ingresados. Intenta ampliar los términos de búsqueda o probar otra fuente.")
         else:
-            tab_listado, tab_detalle = st.tabs(["📋 **Lista de Fallos Encontrados**", "📖 **Fallo Seleccionado & Copiloto IA**"])
+            tab_listado, tab_detalle = st.tabs(["📋 **Resultados Encontrados**", "📖 **Documento Seleccionado & Copiloto IA**"])
 
             with tab_listado:
                 try:
                     rows = []
                     for it in items:
+                        fuente_id = it.get("fuente_id", "jujuy")
+                        fuente_badge = it.get("fuente_badge", "Jujuy")
                         fecha_raw = (it.get("fecha") or "")[:10]
-                        tesauros_lista = parsear_tesauros(it.get("tesauros"))
+                        titulo_o_voces = it.get("titulo_breve") or "-"
                         rows.append({
+                            "FuenteID": fuente_id,
+                            "Fuente": fuente_badge,
                             "ID": str(it.get("id_documento", "")),
-                            "Expediente": f"{it.get('serie', '')}-{it.get('numero_expediente', '')}/{it.get('anio', '')}",
-                            "Tribunal / Sala": str(it.get("organo", "Tribunal no especificado") or "Tribunal no especificado"),
-                            "Fecha": fecha_raw,
-                            "Voces / Descriptores": ", ".join(tesauros_lista[:5]) if tesauros_lista else "-"
+                            "Expediente": str(it.get("expediente") or "-"),
+                            "Tribunal / Autor": str(it.get("organo") or "-"),
+                            "Fecha": fecha_raw or "-",
+                            "Carátula / Voces": str(titulo_o_voces),
                         })
 
-                    # Mostrar tabla HTML segura
+                    # Mostrar tabla HTML segura con insignia por fuente
                     if rows:
-                        # Encabezados
                         tabla_html = """
                         <style>
-                        .tabla-fallos { width:100%; border-collapse:collapse; font-size:0.88rem; }
+                        .tabla-fallos { width:100%; border-collapse:collapse; font-size:0.86rem; }
                         .tabla-fallos th { background:#1E3A8A; color:white; padding:8px 10px; text-align:left; }
                         .tabla-fallos td { padding:7px 10px; border-bottom:1px solid #E5E7EB; vertical-align:top; }
                         .tabla-fallos tr:hover td { background:#EFF6FF; }
                         </style>
                         <table class='tabla-fallos'>
-                        <tr><th>#</th><th>Expediente</th><th>Tribunal / Sala</th><th>Fecha</th><th>Voces</th></tr>
+                        <tr><th>#</th><th>Fuente</th><th>Expediente / Norma</th><th>Tribunal / Autor / Emisor</th><th>Fecha</th><th>Carátula / Voces</th></tr>
                         """
                         for i, r in enumerate(rows, 1):
+                            if r["FuenteID"] == "csjn":
+                                badge_cls = "badge-fuente-csjn"
+                            elif r["FuenteID"] == "saij":
+                                badge_cls = "badge-fuente-saij"
+                            else:
+                                badge_cls = "badge-fuente-jujuy"
+
                             tabla_html += f"""<tr>
                             <td>{i}</td>
-                            <td><b>{r['Expediente']}</b></td>
-                            <td>{r['Tribunal / Sala']}</td>
-                            <td>{r['Fecha']}</td>
-                            <td style='color:#92400E;font-size:0.82rem'>{r['Voces / Descriptores']}</td>
+                            <td><span class='{badge_cls}'>{html.escape(r['Fuente'])}</span></td>
+                            <td><b>{html.escape(r['Expediente'])}</b></td>
+                            <td>{html.escape(r['Tribunal / Autor'])}</td>
+                            <td style='white-space:nowrap'>{html.escape(r['Fecha'])}</td>
+                            <td style='color:#475569;font-size:0.82rem'>{html.escape(r['Carátula / Voces'][:180])}</td>
                             </tr>"""
                         tabla_html += "</table>"
                         st.markdown(tabla_html, unsafe_allow_html=True)
@@ -527,17 +681,17 @@ with tabs_principales[0]:
                     st.error(f"Error al mostrar resultados: {e}")
                     rows = []
 
-                st.markdown("##### **Seleccionar una sentencia para abrir y analizar:**")
+                st.markdown("##### **Seleccionar un documento para abrir y analizar:**")
                 opciones_sentencias = {
-                    f"[{r['Expediente']}] - {r['Tribunal / Sala']} ({r['Fecha']})": r["ID"]
+                    f"[{r['Fuente']}] [{r['Expediente']}] - {r['Tribunal / Autor'][:45]} ({r['Fecha']})": (r["FuenteID"], r["ID"])
                     for r in rows
                 }
 
                 if not opciones_sentencias:
-                    st.warning("No se pudieron listar los fallos. Intentá buscar nuevamente.")
+                    st.warning("No se pudieron listar los resultados. Intentá buscar nuevamente.")
                 else:
                     selected_label = st.selectbox(
-                        "Elige la resolución a examinar:",
+                        "Elige la resolución, norma o doctrina a examinar:",
                         options=list(opciones_sentencias.keys()),
                         index=0
                     )
@@ -545,69 +699,87 @@ with tabs_principales[0]:
                     col_btn, _ = st.columns([2, 5])
                     with col_btn:
                         if st.button("🚀 Abrir en Copiloto Legal", type="primary", use_container_width=True):
-                            id_sel = opciones_sentencias[selected_label]
-                            with st.spinner("Descargando texto completo y considerandos judiciales..."):
-                                full_doc = client.get_sentencia(id_sel)
+                            fuente_sel, id_sel = opciones_sentencias[selected_label]
+                            with st.spinner("Descargando texto completo oficial..."):
+                                if fuente_sel == "jujuy":
+                                    full_doc = client.get_sentencia(id_sel)
+                                    if full_doc:
+                                        full_doc["fuente_id"] = "jujuy"
+                                        full_doc["fuente_badge"] = "Poder Judicial de Jujuy"
+                                else:
+                                    full_doc = saij_client.get_documento(id_sel, fuente_id=fuente_sel)
+
                                 if full_doc:
                                     st.session_state.selected_doc = full_doc
+                                    st.session_state.chat_history = []
                                     st.rerun()
                                 else:
-                                    st.error("No se pudo obtener el texto íntegro de la resolución seleccionada.")
+                                    st.error("No se pudo obtener el texto íntegro del documento seleccionado.")
 
 
             with tab_detalle:
                 doc = st.session_state.selected_doc
 
-                if not doc:
-                    st.info("👈 Por favor selecciona un fallo en la pestaña anterior y haz clic en **'Abrir en Copiloto Legal'**.")
-                elif not sub_status["has_access"]:
-                    # SUSCRIPCIÓN VENCIDA / TRIAL AGOTADO: bloquear fallo completo
+                def _titulo_documento(d: Dict[str, Any]) -> str:
+                    if d.get("fuente_id", "jujuy") == "jujuy":
+                        return f"Expediente N° {d.get('serie', '')}-{d.get('numero_expediente', '')}/{d.get('anio', '')}"
+                    return str(d.get("cita_oficial") or f"{d.get('serie', '')} {d.get('numero_expediente', '')}").strip()
+
+                def _render_doc_card(d: Dict[str, Any], locked: bool = False):
+                    fuente_lbl = html.escape(str(d.get("fuente_badge") or "Poder Judicial de Jujuy"))
+                    organo_lbl = html.escape(str(d.get("organo") or "Poder Judicial de Jujuy"))
+                    fecha_lbl = html.escape(str(d.get("fecha", "")[:10]))
+                    titulo_lbl = html.escape(_titulo_documento(d))
+                    lock_html = (
+                        "<p style='color:#6B7280; font-style:italic;'>"
+                        "🔒 El texto completo, el análisis doctrinal y la redacción de escritos están bloqueados. "
+                        "Renueva tu membresía para acceder.</p>"
+                        if locked else ""
+                    )
                     st.markdown(f"""
                     <div class='legal-card'>
-                        <div style='display: flex; justify-content: space-between; align-items: center;'>
-                            <span class='badge-organo'>{doc.get('organo') or 'Poder Judicial de Jujuy'}</span>
-                            <span class='badge-fecha'>📅 {doc.get('fecha', '')[:10]}</span>
+                        <div style='display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;'>
+                            <div>
+                                <span class='badge-tesauro'>{fuente_lbl}</span>
+                                <span class='badge-organo'>{organo_lbl}</span>
+                            </div>
+                            <span class='badge-fecha'>📅 {fecha_lbl}</span>
                         </div>
                         <h3 style='margin-top: 10px; margin-bottom: 6px; color: #1E293B;'>
-                            Expediente N° {doc.get('serie', '')}-{doc.get('numero_expediente', '')}/{doc.get('anio', '')}
+                            {titulo_lbl}
                         </h3>
-                        <p style='color:#6B7280; font-style:italic;'>
-                            🔒 El texto completo, el análisis doctrinal y la redacción de escritos están bloqueados.
-                            Renueva tu membresía para acceder.
-                        </p>
+                        {lock_html}
                     </div>
                     """, unsafe_allow_html=True)
+
+                if not doc:
+                    st.info("👈 Por favor selecciona un documento en la pestaña anterior y haz clic en **'Abrir en Copiloto Legal'**.")
+                elif not sub_status["has_access"]:
+                    _render_doc_card(doc, locked=True)
                     mostrar_paywall(sub_status["message"], sufijo="detalle")
                 else:
-                    st.markdown(f"""
-                    <div class='legal-card'>
-                        <div style='display: flex; justify-content: space-between; align-items: center;'>
-                            <span class='badge-organo'>{doc.get('organo') or 'Poder Judicial de Jujuy'}</span>
-                            <span class='badge-fecha'>📅 {doc.get('fecha', '')[:10]}</span>
-                        </div>
-                        <h3 style='margin-top: 10px; margin-bottom: 6px; color: #1E293B;'>
-                            Expediente N° {doc.get('serie', '')}-{doc.get('numero_expediente', '')}/{doc.get('anio', '')}
-                        </h3>
-                    </div>
-                    """, unsafe_allow_html=True)
+                    _render_doc_card(doc, locked=False)
 
                     sub_texto, sub_holding, sub_estrategia, sub_redactor, sub_chat = st.tabs([
                         "📄 **Texto Íntegro**",
                         "⚖️ **Holding & Ratio Decidendi**",
                         "🎯 **Análisis Estratégico (Mi Caso)**",
                         "✍️ **Redactor de Citas Procesales**",
-                        "💬 **Chat con el Fallo**"
+                        "💬 **Chat con el Documento**"
                     ])
 
                     # 1. TEXTO COMPLETO (Permitido siempre para leer)
                     with sub_texto:
-                        st.markdown("**Cita jurisprudencial oficial:**")
+                        st.markdown("**Cita oficial / Referencia formal:**")
                         st.code(doc.get("cita_oficial", ""), language="text")
+
+                        if doc.get("url_oficial"):
+                            st.link_button("🔗 Ver documento original en SAIJ / Portal Oficial", doc["url_oficial"])
 
                         tesauros_list = parsear_tesauros(doc.get("tesauros"))
                         if tesauros_list:
                             st.markdown("**Descriptores temáticos:**")
-                            badges_html = "".join([f"<span class='badge-tesauro'>{t}</span>" for t in tesauros_list])
+                            badges_html = "".join([f"<span class='badge-tesauro'>{html.escape(str(t))}</span>" for t in tesauros_list])
                             st.markdown(badges_html, unsafe_allow_html=True)
                             st.write("")
 
