@@ -232,12 +232,15 @@ if st.session_state.current_user is None:
                         st.session_state.current_user = authenticate_user("trial@estudio.com.ar", "trial123")
                         st.rerun()
                 with col_d2:
+                    if st.button("👑 Probar como Abogado PREMIUM", use_container_width=True):
+                        st.session_state.current_user = authenticate_user("premium@estudio.com.ar", "premium123")
+                        st.rerun()
                     if st.button("🔴 Probar como Suscripción Vencida", use_container_width=True):
                         st.session_state.current_user = authenticate_user("vencido@estudio.com.ar", "vencido123")
                         st.rerun()
-                    if st.button("🛡️ Probar como Administrador", use_container_width=True):
-                        st.session_state.current_user = authenticate_user("admin@legalia.com.ar", "admin123")
-                        st.rerun()
+                if st.button("🛡️ Probar como Administrador", use_container_width=True):
+                    st.session_state.current_user = authenticate_user("admin@legalia.com.ar", "admin123")
+                    st.rerun()
 
         with tab_registro:
             st.markdown("##### Regístrate y comienza tu prueba sin cargo")
@@ -294,7 +297,15 @@ with st.sidebar:
         st.caption(f"🏛️ {current_user['estudio_juridico']}")
 
     # Badge de estado de suscripción
-    if sub_status["badge_color"] == "green":
+    es_premium = sub_status.get("has_premium", False)
+    if sub_status["badge_color"] == "gold":
+        st.markdown(
+            f"<div style='background:#FEF3C7;color:#92400E;border:1px solid #F59E0B;"
+            f"padding:8px 10px;border-radius:8px;font-weight:600;font-size:0.9rem;margin-bottom:8px;'>"
+            f"👑 {html.escape(sub_status['status_label'])}</div>",
+            unsafe_allow_html=True,
+        )
+    elif sub_status["badge_color"] == "green":
         st.success(f"🟢 {sub_status['status_label']}")
     elif sub_status["badge_color"] == "blue":
         st.info(f"🔵 {sub_status['status_label']}")
@@ -304,6 +315,9 @@ with st.sidebar:
         st.markdown(f"🟣 **{sub_status['status_label']}**")
     else:
         st.error(f"🔴 {sub_status['status_label']}")
+
+    if current_user.get("precio_especial"):
+        st.caption(f"🏷️ **Promo asignada:** {current_user['precio_especial']}")
 
     if st.button("🚪 Cerrar Sesión", use_container_width=True):
         st.session_state.current_user = None
@@ -356,16 +370,35 @@ with st.sidebar:
 
     st.markdown("**Buscar en:**")
     src_jujuy = st.checkbox("🏛️ Poder Judicial de Jujuy", value=True, key="src_jujuy")
-    src_csjn = st.checkbox("⚖️ Corte Suprema de Justicia de la Nación (CSJN)", value=True, key="src_csjn")
-    src_saij = st.checkbox("📚 Doctrina y Normativa SAIJ", value=False, key="src_saij")
-
     saij_tipo = "Todos (Normativa, Doctrina y Fallos)"
-    if src_saij:
-        saij_tipo = st.selectbox(
-            "Tipo de contenido SAIJ:",
-            list(SAIJClient.FACET_MAP.keys()),
-            index=0,
+
+    if es_premium:
+        src_csjn = st.checkbox("⚖️ Corte Suprema de Justicia de la Nación (CSJN)", value=True, key="src_csjn")
+        src_saij = st.checkbox("📚 Doctrina y Normativa SAIJ", value=False, key="src_saij")
+        if src_saij:
+            saij_tipo = st.selectbox(
+                "Tipo de contenido SAIJ:",
+                list(SAIJClient.FACET_MAP.keys()),
+                index=0,
+            )
+    else:
+        st.checkbox(
+            "⚖️ CSJN — Corte Suprema de la Nación 🔒 (Solo PREMIUM)",
+            value=False,
+            disabled=True,
+            key="src_csjn_locked",
+            help="Disponible únicamente en la versión PREMIUM Nacional.",
         )
+        st.checkbox(
+            "📚 SAIJ — Doctrina y Normativa Nacional 🔒 (Solo PREMIUM)",
+            value=False,
+            disabled=True,
+            key="src_saij_locked",
+            help="Disponible únicamente en la versión PREMIUM Nacional.",
+        )
+        src_csjn = False
+        src_saij = False
+        st.caption("👑 *Actualiza a **PREMIUM** para buscar también en CSJN y SAIJ (ver pestaña 'Pasar a PREMIUM').*")
 
     palabras_input = st.text_input(
         "Términos jurídicos / Voces:",
@@ -508,11 +541,60 @@ if buscar_btn:
             st.session_state.chat_history = []
 
 
-# --- FUNCIÓN AUXILIAR DE PAYWALL ---
+# --- FUNCIÓN AUXILIAR DE PAYWALL Y COMPARATIVA PRO vs PREMIUM ---
+def _render_tarjetas_planes(sufijo: str = ""):
+    col_p1, col_p2, col_p3 = st.columns(3)
+    with col_p1:
+        st.markdown("""
+        <div class='pricing-card'>
+            <h4>👤 PRO Local (Jujuy)</h4>
+            <h2 style='color: #2563EB;'>$38.000 <span style='font-size: 0.9rem;'>/ mes</span></h2>
+            <p>Para litigio provincial en Jujuy.</p>
+            <hr/>
+            <p>✓ 377.000+ fallos de Jujuy</p>
+            <p>✓ Copiloto IA ilimitado (local)</p>
+            <p>✓ Holding, Estrategia y Redactor</p>
+            <p style='color:#9CA3AF;'>✗ Sin CSJN ni SAIJ Nacional</p>
+        </div>
+        """, unsafe_allow_html=True)
+        st.button("💳 Suscribirme PRO Local (MP)", key=f"pay_ind_{sufijo}", use_container_width=True)
+
+    with col_p2:
+        st.markdown("""
+        <div class='pricing-card' style='border: 2px solid #D97706; background: linear-gradient(180deg, #FFFBEB 0%, #FFFFFF 35%);'>
+            <span style='background: #D97706; color: white; padding: 2px 10px; border-radius: 4px; font-size: 0.75rem; font-weight:700;'>👑 SUITE NACIONAL RECOMENDADA</span>
+            <h4>👑 PREMIUM Nacional</h4>
+            <h2 style='color: #B45309;'>$69.000 <span style='font-size: 0.9rem;'>/ mes</span></h2>
+            <p>Todo Jujuy + Corte Suprema + SAIJ.</p>
+            <hr/>
+            <p>✓ Todo lo del plan PRO Local</p>
+            <p>✓ <b>Fallos PDF + Sumarios CSJN</b></p>
+            <p>✓ <b>Leyes, Doctrina y Fallos SAIJ</b></p>
+            <p>✓ Redactor con doctrina nacional</p>
+        </div>
+        """, unsafe_allow_html=True)
+        st.button("👑 Actualizar a PREMIUM (Mercado Pago)", key=f"pay_prem_{sufijo}", type="primary", use_container_width=True)
+
+    with col_p3:
+        st.markdown("""
+        <div class='pricing-card'>
+            <h4>⚖️ Estudio PREMIUM</h4>
+            <h2 style='color: #1E3A8A;'>$149.000 <span style='font-size: 0.9rem;'>/ mes</span></h2>
+            <p>Para bufetes de hasta 5 abogados.</p>
+            <hr/>
+            <p>✓ Acceso total Jujuy + CSJN + SAIJ</p>
+            <p>✓ Hasta 5 licencias simultáneas</p>
+            <p>✓ Soporte prioritario por WhatsApp</p>
+            <p>✓ Capacitación del equipo</p>
+        </div>
+        """, unsafe_allow_html=True)
+        st.button("💳 Suscribir Estudio PREMIUM", key=f"pay_estudio_{sufijo}", use_container_width=True)
+
+
 def mostrar_paywall(motivo: str = "", sufijo: str = ""):
     st.markdown(f"""
     <div class='paywall-box'>
-        <h3 style='color: #1E3A8A; margin-top: 0;'>🔒 Función Exclusiva de LEGAL IA PRO</h3>
+        <h3 style='color: #1E3A8A; margin-top: 0;'>🔒 Función Exclusiva de LEGAL IA PRO / PREMIUM</h3>
         <p style='font-size: 1.05rem; color: #374151;'>
             {motivo or 'Tu período de suscripción ha expirado. Por favor renueva tu membresía para continuar.'}
         </p>
@@ -523,56 +605,56 @@ def mostrar_paywall(motivo: str = "", sufijo: str = ""):
         </p>
     </div>
     """, unsafe_allow_html=True)
+    _render_tarjetas_planes(sufijo=sufijo)
 
-    col_p1, col_p2, col_p3 = st.columns(3)
-    with col_p1:
-        st.markdown("""
-        <div class='pricing-card'>
-            <h4>👤 Individual</h4>
-            <h2 style='color: #2563EB;'>$38.000 <span style='font-size: 0.9rem;'>/ mes</span></h2>
-            <p>Para abogados litigantes independientes.</p>
-            <hr/>
-            <p>✓ Consultas ilimitadas con IA</p>
-            <p>✓ Extracción de Holding</p>
-            <p>✓ Redactor de Citas</p>
-        </div>
-        """, unsafe_allow_html=True)
-        st.button("💳 Suscribirme (Mercado Pago)", key=f"pay_ind_{sufijo}", use_container_width=True)
 
-    with col_p2:
-        st.markdown("""
-        <div class='pricing-card' style='border: 2px solid #2563EB;'>
-            <span style='background: #2563EB; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem;'>RECOMENDADO</span>
-            <h4>⚖️ Estudio Mediano</h4>
-            <h2 style='color: #2563EB;'>$89.000 <span style='font-size: 0.9rem;'>/ mes</span></h2>
-            <p>Para bufetes de 3 a 5 abogados.</p>
-            <hr/>
-            <p>✓ Todo lo del plan Individual</p>
-            <p>✓ Hasta 5 licencias simultáneas</p>
-            <p>✓ Soporte prioritario</p>
-        </div>
-        """, unsafe_allow_html=True)
-        st.button("💳 Suscribirme (Mercado Pago)", key=f"pay_estudio_{sufijo}", type="primary", use_container_width=True)
+def mostrar_propuesta_premium():
+    st.markdown("""
+    <div class='paywall-box' style='border-color:#D97706; background: linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 100%);'>
+        <h2 style='color:#92400E; margin-top:0;'>👑 LEGAL IA PREMIUM — Suite Nacional (Jujuy + CSJN + SAIJ)</h2>
+        <p style='font-size:1.05rem; color:#374151;'>
+            Tu plan actual incluye el acceso local al <b>Poder Judicial de Jujuy</b>.
+            Al pasar a <b>PREMIUM</b> desbloqueas en el acto las fuentes nacionales oficiales para
+            fundamentar apelaciones, recursos extraordinarios y casos complejos con jerarquía constitucional.
+        </p>
+        <p style='color:#16A34A; font-weight:700;'>
+            ⚡ Activación inmediata tras abonar: sin instalaciones ni demoras.
+        </p>
+    </div>
+    """, unsafe_allow_html=True)
 
-    with col_p3:
+    c1, c2 = st.columns(2)
+    with c1:
         st.markdown("""
-        <div class='pricing-card'>
-            <h4>🏢 Corporativo</h4>
-            <h2 style='color: #2563EB;'>$240.000 <span style='font-size: 0.9rem;'>/ mes</span></h2>
-            <p>Para grandes estudios y asesorías jurídicas.</p>
-            <hr/>
-            <p>✓ Usuarios ilimitados</p>
-            <p>✓ Integración personalizada</p>
-            <p>✓ Capacitación de equipo</p>
-        </div>
-        """, unsafe_allow_html=True)
-        st.button("💳 Contactar Asesor", key=f"pay_corp_{sufijo}", use_container_width=True)
+        ### ⚖️ Corte Suprema de Justicia de la Nación (CSJN)
+        - **Fallos completos en PDF y sumarios oficiales:** lectura directa sin salir de la plataforma.
+        - **Doctrina constitucional obligatoria:** cita exactamente el criterio del Máximo Tribunal en materia laboral, civil, penal y previsional.
+        - **Ideal para instancias superiores:** fortalece expresiones de agravios, inconstitucionalidades y Recursos Extraordinarios.
+        """)
+    with c2:
+        st.markdown("""
+        ### 📚 Biblioteca Jurídica Nacional SAIJ
+        - **Legislación Nacional vigente:** acceso instantáneo a leyes de fondo, decretos y resoluciones con su articulado.
+        - **Doctrina de juristas argentinos:** artículos académicos listos para respaldar tus argumentos.
+        - **Jurisprudencia Federal y de Cámaras:** antecedentes de todo el país en un único buscador.
+        """)
+
+    st.markdown("---")
+    _render_tarjetas_planes(sufijo="tab_premium")
 
 
 # --- NAVEGACIÓN PRINCIPAL ---
 es_admin = (current_user.get("rol") == "admin")
 tabs_titulos = ["📋 **Buscador & Copiloto**"]
+idx_premium = None
+idx_admin = None
+
+if not es_premium:
+    idx_premium = len(tabs_titulos)
+    tabs_titulos.append("👑 **Pasar a PREMIUM (CSJN + SAIJ)**")
+
 if es_admin:
+    idx_admin = len(tabs_titulos)
     tabs_titulos.append("🛡️ **Panel de Administración (Suscripciones)**")
 
 tabs_principales = st.tabs(tabs_titulos)
@@ -584,30 +666,34 @@ with tabs_principales[0]:
     results = st.session_state.search_results
 
     if results is None:
-        st.markdown("<h2 class='main-header'>⚖️ LEGAL IA | Suite Nacional de Inteligencia Jurídica</h2>", unsafe_allow_html=True)
-        st.markdown("<p class='sub-header'>Buscador integrado en tiempo real sobre Poder Judicial de Jujuy, Corte Suprema de Justicia de la Nación (CSJN) y SAIJ.</p>", unsafe_allow_html=True)
-
-        st.info("💡 **Marca en el panel izquierdo las fuentes que deseas consultar (Jujuy, CSJN y/o SAIJ), ingresa términos jurídicos y haz clic en 'Buscar Jurisprudencia'.**")
+        if es_premium:
+            st.markdown("<h2 class='main-header'>⚖️ LEGAL IA PREMIUM | Suite Nacional de Inteligencia Jurídica</h2>", unsafe_allow_html=True)
+            st.markdown("<p class='sub-header'>Buscador integrado en tiempo real sobre Poder Judicial de Jujuy, Corte Suprema de Justicia de la Nación (CSJN) y SAIJ.</p>", unsafe_allow_html=True)
+            st.info("💡 **Marca en el panel izquierdo las fuentes que deseas consultar (Jujuy, CSJN y/o SAIJ), ingresa términos jurídicos y haz clic en 'Buscar Jurisprudencia'.**")
+        else:
+            st.markdown("<h2 class='main-header'>⚖️ LEGAL IA | Análisis Jurisprudencial de Jujuy</h2>", unsafe_allow_html=True)
+            st.markdown("<p class='sub-header'>Tu copiloto de investigación y redacción jurídica conectado en tiempo real al Poder Judicial de Jujuy.</p>", unsafe_allow_html=True)
+            st.info("💡 **Ingresa términos jurídicos en el panel izquierdo y haz clic en 'Buscar Jurisprudencia'.** *(¿Necesitas fallos de la CSJN y leyes/doctrina SAIJ? Mira la pestaña **👑 Pasar a PREMIUM**.)*")
 
         col1, col2, col3 = st.columns(3)
         with col1:
             st.markdown("""
-            **1. Búsqueda Multi-Fuente**
+            **1. Búsqueda Oficial en Vivo**
             - 🏛️ **Jujuy**: 377.000+ resoluciones provinciales.
-            - ⚖️ **CSJN**: Fallos completos y sumarios de la Corte Suprema.
-            - 📚 **SAIJ**: Leyes nacionales, doctrina y fallos federales.
+            - ⚖️ **CSJN** *(PREMIUM)*: Fallos PDF y sumarios de la Corte Suprema.
+            - 📚 **SAIJ** *(PREMIUM)*: Leyes nacionales, doctrina y fallos federales.
             """)
         with col2:
             st.markdown("""
             **2. Criterio del Juez**
             - Extracción de la regla jurídica (*Ratio Decidendi*).
-            - Lectura directa de sentencias y PDFs oficiales de CSJN.
+            - Evaluación táctica según representes a actora o demandada.
             """)
         with col3:
             st.markdown("""
             **3. Redacción Forense**
             - Capítulos de jurisprudencia redactados a medida.
-            - Citas formales combinando fallos locales, CSJN y normativa nacional.
+            - Citas formales con Expte., Sala y Fecha exactas.
             """)
     else:
         total = results.get("total", 0)
@@ -920,24 +1006,34 @@ with tabs_principales[0]:
 
 
 # ==============================================================================
-# TAB 2: PANEL DE ADMINISTRACIÓN (SOLO PARA ADMINS)
+# TAB EXTRA: PROPUESTA PREMIUM (SOLO PARA NO-PREMIUM)
 # ==============================================================================
-if es_admin:
-    with tabs_principales[1]:
+if idx_premium is not None:
+    with tabs_principales[idx_premium]:
+        mostrar_propuesta_premium()
+
+
+# ==============================================================================
+# TAB ADMIN: PANEL DE ADMINISTRACIÓN (SOLO PARA ADMINS)
+# ==============================================================================
+if es_admin and idx_admin is not None:
+    with tabs_principales[idx_admin]:
         st.markdown("### 🛡️ Centro de Control de Suscripciones y Clientes")
         st.caption("Administra las altas, vencimientos, renovaciones y estado de los estudios jurídicos matriculados.")
 
         usuarios = get_all_users()
         total_users = len(usuarios)
-        pro_users = sum(1 for u in usuarios if u["plan"] in ["pro_mensual", "pro_ilimitado", "estudio_pro"])
+        pro_users = sum(1 for u in usuarios if u["plan"] in ["pro_mensual", "estudio_pro"])
+        premium_users = sum(1 for u in usuarios if u["plan"] in ["premium_mensual", "estudio_premium", "pro_ilimitado"])
         trial_users = sum(1 for u in usuarios if u["plan"] == "trial_gratis")
         vencidos_users = sum(1 for u in usuarios if u["plan"] == "vencido")
 
-        col_m1, col_m2, col_m3, col_m4 = st.columns(4)
-        col_m1.metric("Total Usuarios Registrados", total_users)
-        col_m2.metric("Suscripciones PRO Activas", pro_users)
-        col_m3.metric("En Período de Prueba (Trial)", trial_users)
-        col_m4.metric("Suscripciones Vencidas", vencidos_users)
+        col_m1, col_m2, col_m3, col_m4, col_m5 = st.columns(5)
+        col_m1.metric("Total Registrados", total_users)
+        col_m2.metric("PRO Local (Jujuy)", pro_users)
+        col_m3.metric("👑 PREMIUM Nacional", premium_users)
+        col_m4.metric("Trial Gratuito", trial_users)
+        col_m5.metric("Vencidos", vencidos_users)
 
         st.markdown("---")
         st.markdown("#### Lista de Clientes Registrados")
@@ -950,6 +1046,7 @@ if es_admin:
         .tabla-admin td { padding:6px 10px; border-bottom:1px solid #E5E7EB; vertical-align:middle; }
         .tabla-admin tr:hover td { background:#F0F9FF; }
         .badge-pro { background:#D1FAE5; color:#065F46; padding:2px 7px; border-radius:10px; font-size:0.78rem; font-weight:600; }
+        .badge-premium { background:#FEF3C7; color:#92400E; border:1px solid #F59E0B; padding:2px 7px; border-radius:10px; font-size:0.78rem; font-weight:700; }
         .badge-trial { background:#DBEAFE; color:#1E40AF; padding:2px 7px; border-radius:10px; font-size:0.78rem; }
         .badge-vencido { background:#FEE2E2; color:#991B1B; padding:2px 7px; border-radius:10px; font-size:0.78rem; }
         .badge-promo { background:#FEF3C7; color:#92400E; padding:2px 7px; border-radius:10px; font-size:0.78rem; font-weight:600; }
@@ -958,23 +1055,25 @@ if es_admin:
         <tr><th>#</th><th>Nombre</th><th>Estudio</th><th>Email</th><th>Plan</th><th>Vencimiento</th><th>Consultas</th><th>Precio Especial</th><th>Nota</th><th>Activo</th></tr>
         """
         for u in usuarios:
-            plan_val = u.get("plan", "")
-            if "pro" in plan_val:
-                plan_badge = f"<span class='badge-pro'>{plan_val}</span>"
+            plan_val = str(u.get("plan", ""))
+            if "premium" in plan_val or plan_val == "pro_ilimitado":
+                plan_badge = f"<span class='badge-premium'>👑 {html.escape(plan_val)}</span>"
+            elif "pro" in plan_val:
+                plan_badge = f"<span class='badge-pro'>{html.escape(plan_val)}</span>"
             elif "vencido" in plan_val:
-                plan_badge = f"<span class='badge-vencido'>{plan_val}</span>"
+                plan_badge = f"<span class='badge-vencido'>{html.escape(plan_val)}</span>"
             else:
-                plan_badge = f"<span class='badge-trial'>{plan_val}</span>"
+                plan_badge = f"<span class='badge-trial'>{html.escape(plan_val)}</span>"
             precio = u.get("precio_especial") or ""
-            precio_html = f"<span class='badge-promo'>{precio}</span>" if precio else "-"
-            nota = u.get("nota_admin") or "-"
+            precio_html = f"<span class='badge-promo'>{html.escape(str(precio))}</span>" if precio else "-"
+            nota = html.escape(str(u.get("nota_admin") or "-"))
             activo_txt = "✅" if u.get("activo") else "🚫"
-            venc = (u.get("fecha_vencimiento") or "")[:10]
+            venc = html.escape(str((u.get("fecha_vencimiento") or "")[:10]))
             tabla_adm += f"""<tr>
-            <td>{u.get('id','')}</td>
-            <td><b>{u.get('nombre_completo','')}</b></td>
-            <td>{u.get('estudio_juridico','') or '-'}</td>
-            <td style='font-size:0.78rem'>{u.get('email','')}</td>
+            <td>{html.escape(str(u.get('id','')))}</td>
+            <td><b>{html.escape(str(u.get('nombre_completo','')))}</b></td>
+            <td>{html.escape(str(u.get('estudio_juridico','') or '-'))}</td>
+            <td style='font-size:0.78rem'>{html.escape(str(u.get('email','')))}</td>
             <td>{plan_badge}</td>
             <td>{venc}</td>
             <td style='text-align:center'>{u.get('consultas_realizadas',0)}</td>
@@ -997,7 +1096,10 @@ if es_admin:
             else:
                 user_id_sel = None
         with col_plan:
-            nuevo_plan = st.selectbox("Asignar Plan:", ["pro_mensual", "estudio_pro", "trial_gratis", "vencido"])
+            nuevo_plan = st.selectbox(
+                "Asignar Plan:",
+                ["pro_mensual", "estudio_pro", "premium_mensual", "estudio_premium", "trial_gratis", "vencido"],
+            )
         with col_dias:
             dias_ext = st.number_input("Días de Vigencia:", min_value=1, max_value=365, value=30)
 

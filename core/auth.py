@@ -6,6 +6,10 @@ from typing import Optional, Dict, Any, List
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "legalia.db")
 
+# Planes por nivel de acceso
+PRO_PLANS = {"pro_mensual", "estudio_pro"}
+PREMIUM_PLANS = {"premium_mensual", "estudio_premium", "pro_ilimitado"}
+
 def get_db_connection():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -144,6 +148,30 @@ def init_db():
 
         conn.commit()
 
+    # Asegurar que exista cuenta demo PREMIUM para pruebas internas
+    cursor.execute("SELECT id FROM usuarios WHERE email = ?", ("premium@estudio.com.ar",))
+    if not cursor.fetchone():
+        hoy = datetime.now()
+        vence_en_30_dias = (hoy + timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
+        hoy_str = hoy.strftime("%Y-%m-%d %H:%M:%S")
+        cursor.execute("""
+        INSERT INTO usuarios (email, password_hash, nombre_completo, estudio_juridico, rol, plan, fecha_alta, fecha_vencimiento, consultas_realizadas, consultas_limite, activo)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            "premium@estudio.com.ar",
+            hash_password("premium123"),
+            "Dra. Sofía Navarro",
+            "Navarro & Asoc. Litigios Nacionales",
+            "abogado",
+            "premium_mensual",
+            hoy_str,
+            vence_en_30_dias,
+            5,
+            999999,
+            1
+        ))
+        conn.commit()
+
     conn.close()
 
 def register_user(
@@ -215,11 +243,14 @@ def get_user_by_id(user_id: int) -> Optional[Dict[str, Any]]:
 def check_subscription_status(user: Dict[str, Any]) -> Dict[str, Any]:
     """
     Verifica el estado de vigencia de la suscripción o período de prueba.
-    Retorna si el usuario tiene acceso permitido al Copiloto de IA y a las funciones completas.
+    Retorna si el usuario tiene acceso permitido al Copiloto de IA local (PRO)
+    y si tiene acceso a la Suite Nacional CSJN + SAIJ (PREMIUM).
     """
     if not user.get("activo", 1):
         return {
             "has_access": False,
+            "has_premium": False,
+            "plan_tier": "bloqueado",
             "status_code": "bloqueado",
             "badge_color": "red",
             "status_label": "Cuenta Desactivada",
@@ -229,10 +260,12 @@ def check_subscription_status(user: Dict[str, Any]) -> Dict[str, Any]:
     if user.get("rol") == "admin":
         return {
             "has_access": True,
+            "has_premium": True,
+            "plan_tier": "admin",
             "status_code": "admin",
             "badge_color": "purple",
             "status_label": "Administrador General",
-            "message": "Acceso total e irrestricto concedido."
+            "message": "Acceso total e irrestricto concedido (Local + CSJN + SAIJ)."
         }
 
     fecha_venc_str = user.get("fecha_vencimiento", "")
@@ -251,6 +284,8 @@ def check_subscription_status(user: Dict[str, Any]) -> Dict[str, Any]:
     if fecha_venc < ahora:
         return {
             "has_access": False,
+            "has_premium": False,
+            "plan_tier": "vencido",
             "status_code": "vencido",
             "badge_color": "red",
             "status_label": "Suscripción Vencida",
@@ -262,33 +297,51 @@ def check_subscription_status(user: Dict[str, Any]) -> Dict[str, Any]:
         if consultas_hechas >= consultas_limite:
             return {
                 "has_access": False,
+                "has_premium": False,
+                "plan_tier": "trial_agotado",
                 "status_code": "limite_alcanzado",
                 "badge_color": "orange",
                 "status_label": "Trial Agotado",
                 "dias_restantes": max(0, dias_restantes),
                 "consultas_restantes": 0,
-                "message": f"Has utilizado tus {consultas_limite} consultas gratuitas de prueba. Suscríbete al Plan PRO para acceso ilimitado."
+                "message": f"Has utilizado tus {consultas_limite} consultas gratuitas de prueba. Suscríbete al Plan PRO o PREMIUM para acceso ilimitado."
             }
         else:
             consultas_restantes = consultas_limite - consultas_hechas
             return {
                 "has_access": True,
+                "has_premium": False,
+                "plan_tier": "trial",
                 "status_code": "trial",
                 "badge_color": "blue",
-                "status_label": f"Prueba Gratuita ({dias_restantes} días / {consultas_restantes} consultas restantes)",
+                "status_label": f"Prueba Gratuita ({dias_restantes} días / {consultas_restantes} consultas)",
                 "dias_restantes": dias_restantes,
                 "consultas_restantes": consultas_restantes,
-                "message": f"Disfrutas de tu prueba de cortesía: te quedan {consultas_restantes} análisis jurídicos con IA."
+                "message": f"Disfrutas de tu prueba de cortesía (alcance Jujuy): te quedan {consultas_restantes} análisis con IA."
             }
 
-    # Plan PRO / Estudio
+    if plan in PREMIUM_PLANS:
+        return {
+            "has_access": True,
+            "has_premium": True,
+            "plan_tier": "premium",
+            "status_code": "premium",
+            "badge_color": "gold",
+            "status_label": f"Membresía PREMIUM Nacional (Vence en {dias_restantes} días)",
+            "dias_restantes": dias_restantes,
+            "message": "Membresía PREMIUM activa: Jujuy + CSJN + SAIJ ilimitados."
+        }
+
+    # Plan PRO / Estudio PRO (acceso local Jujuy)
     return {
         "has_access": True,
+        "has_premium": False,
+        "plan_tier": "pro",
         "status_code": "pro",
         "badge_color": "green",
-        "status_label": f"Membresía PRO Activa (Vence en {dias_restantes} días)",
+        "status_label": f"Membresía PRO Local Jujuy (Vence en {dias_restantes} días)",
         "dias_restantes": dias_restantes,
-        "message": "Membresía activa con consultas y redacción procesal ilimitada."
+        "message": "Membresía PRO activa (jurisprudencia local de Jujuy). Actualiza a PREMIUM para CSJN y SAIJ."
     }
 
 def record_user_query(user_id: int, tipo_accion: str, termino: str = ""):
