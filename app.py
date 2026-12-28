@@ -5,6 +5,7 @@ from typing import List, Dict, Any
 from core.api_client import JujuyJudicialClient
 from core.saij_client import CSJNClient, SAIJClient
 from core.ai_assistant import LegalAIAssistant
+from core.mercadopago_client import MercadoPagoClient
 from core.auth import (
     authenticate_user,
     register_user,
@@ -12,9 +13,10 @@ from core.auth import (
     record_user_query,
     get_all_users,
     admin_update_user,
-    get_user_by_id
+    get_user_by_id,
+    get_recent_payments,
 )
-from config import GEMINI_API_KEY, DEFAULT_GEMINI_MODEL
+from config import GEMINI_API_KEY, DEFAULT_GEMINI_MODEL, PLANS_CATALOG
 
 # Configuración general de la página
 st.set_page_config(
@@ -135,6 +137,9 @@ if "csjn_client" not in st.session_state:
 if "saij_client" not in st.session_state:
     st.session_state.saij_client = SAIJClient()
 
+if "mp_client" not in st.session_state:
+    st.session_state.mp_client = MercadoPagoClient()
+
 if "gemini_key" not in st.session_state:
     st.session_state.gemini_key = GEMINI_API_KEY
 
@@ -156,6 +161,7 @@ if "chat_history" not in st.session_state:
 client: JujuyJudicialClient = st.session_state.api_client
 csjn_client: CSJNClient = st.session_state.csjn_client
 saij_client: SAIJClient = st.session_state.saij_client
+mp_client: MercadoPagoClient = st.session_state.mp_client
 ai: LegalAIAssistant = st.session_state.ai_assistant
 
 # Función auxiliar para parsear tesauros de forma segura
@@ -282,8 +288,37 @@ if st.session_state.current_user is None:
 
 # Refrescar datos del usuario actual desde la BD
 current_user = get_user_by_id(st.session_state.current_user["id"])
+
+# Procesar retorno automático desde Mercado Pago (ej. ?payment_id=... o ?collection_id=...)
+q_params = st.query_params
+mp_payment_ret = q_params.get("payment_id") or q_params.get("collection_id")
+mp_return_flag = q_params.get("mp_return")
+if mp_payment_ret and str(mp_payment_ret).lower() not in ("null", "none", ""):
+    if mp_client.is_configured():
+        res_mp = mp_client.process_payment_notification(str(mp_payment_ret), origen="redirect")
+        if res_mp.get("activated"):
+            st.session_state["mp_flash_ok"] = (
+                f"🎉 ¡Pago aprobado! Se activó tu plan **{res_mp.get('plan')}** de forma instantánea."
+            )
+            current_user = get_user_by_id(current_user["id"])
+        elif res_mp.get("payment_status") in ("pending", "in_process"):
+            st.session_state["mp_flash_warn"] = "⏳ Tu pago está pendiente de acreditación. Se habilitará automáticamente al aprobarse."
+        else:
+            st.session_state["mp_flash_err"] = f"⚠️ No se pudo acreditar el pago ({res_mp.get('error') or res_mp.get('payment_status')})."
+    st.query_params.clear()
+elif mp_return_flag == "failure":
+    st.session_state["mp_flash_err"] = "El pago en Mercado Pago fue cancelado o rechazado. Puedes intentarlo nuevamente cuando quieras."
+    st.query_params.clear()
+
 st.session_state.current_user = current_user
 sub_status = check_subscription_status(current_user)
+
+if st.session_state.get("mp_flash_ok"):
+    st.success(st.session_state.pop("mp_flash_ok"))
+if st.session_state.get("mp_flash_warn"):
+    st.warning(st.session_state.pop("mp_flash_warn"))
+if st.session_state.get("mp_flash_err"):
+    st.error(st.session_state.pop("mp_flash_err"))
 
 # --- SIDEBAR DE USUARIO Y FILTROS ---
 with st.sidebar:
@@ -542,6 +577,45 @@ if buscar_btn:
 
 
 # --- FUNCIÓN AUXILIAR DE PAYWALL Y COMPARATIVA PRO vs PREMIUM ---
+def _render_plan_checkout_button(plan_id: str, label: str, key_suffix: str, is_primary: bool = False):
+    """Genera o muestra el enlace de pago en Mercado Pago vinculado al usuario actual."""
+    static_url = (PLANS_CATALOG.get(plan_id, {}).get("static_link") or "").strip()
+    cache_key = f"mp_checkout_url_{plan_id}"
+
+    if not mp_client.is_configured() and static_url:
+        st.link_button(
+            label,
+            static_url,
+            type="primary" if is_primary else "secondary",
+            use_container_width=True,
+        )
+        return
+
+    btn_type = "primary" if is_primary else "secondary"
+    if st.button(label, key=f"btn_{plan_id}_{key_suffix}", type=btn_type, use_container_width=True):
+        if not mp_client.is_configured():
+            st.info(
+                "💳 Para habilitar el cobro automático con Mercado Pago, configura `MP_ACCESS_TOKEN` "
+                "(o `MP_LINK_*`) en el archivo `.env` / Secrets."
+            )
+        else:
+            with st.spinner("Generando enlace seguro de Mercado Pago..."):
+                pref = mp_client.create_checkout_preference(current_user, plan_id)
+            if pref.get("success") and pref.get("url"):
+                st.session_state[cache_key] = pref["url"]
+            else:
+                st.error(f"No se pudo generar el link de pago: {pref.get('error')}")
+
+    generated_url = st.session_state.get(cache_key)
+    if generated_url:
+        st.link_button(
+            "🟢 Abrir Checkout de Mercado Pago →",
+            generated_url,
+            type="primary",
+            use_container_width=True,
+        )
+
+
 def _render_tarjetas_planes(sufijo: str = ""):
     col_p1, col_p2, col_p3 = st.columns(3)
     with col_p1:
@@ -557,7 +631,7 @@ def _render_tarjetas_planes(sufijo: str = ""):
             <p style='color:#9CA3AF;'>✗ Sin CSJN ni SAIJ Nacional</p>
         </div>
         """, unsafe_allow_html=True)
-        st.button("💳 Suscribirme PRO Local (MP)", key=f"pay_ind_{sufijo}", use_container_width=True)
+        _render_plan_checkout_button("pro_mensual", "💳 Suscribirme PRO Local (MP)", sufijo)
 
     with col_p2:
         st.markdown("""
@@ -573,7 +647,7 @@ def _render_tarjetas_planes(sufijo: str = ""):
             <p>✓ Redactor con doctrina nacional</p>
         </div>
         """, unsafe_allow_html=True)
-        st.button("👑 Actualizar a PREMIUM (Mercado Pago)", key=f"pay_prem_{sufijo}", type="primary", use_container_width=True)
+        _render_plan_checkout_button("premium_mensual", "👑 Actualizar a PREMIUM (Mercado Pago)", sufijo, is_primary=True)
 
     with col_p3:
         st.markdown("""
@@ -588,7 +662,30 @@ def _render_tarjetas_planes(sufijo: str = ""):
             <p>✓ Capacitación del equipo</p>
         </div>
         """, unsafe_allow_html=True)
-        st.button("💳 Suscribir Estudio PREMIUM", key=f"pay_estudio_{sufijo}", use_container_width=True)
+        _render_plan_checkout_button("estudio_premium", "💳 Suscribir Estudio PREMIUM", sufijo)
+
+    if mp_client.is_configured():
+        with st.expander("🔄 ¿Ya abonaste y no volvió automático? Verificar por N° de operación MP", expanded=False):
+            col_op, col_v = st.columns([3, 2])
+            with col_op:
+                op_id = st.text_input(
+                    "N° de operación / Payment ID de Mercado Pago:",
+                    placeholder="Ej: 1234567890",
+                    key=f"mp_op_{sufijo}",
+                )
+            with col_v:
+                st.write("")
+                st.write("")
+                if st.button("✅ Verificar y Activar Ahora", key=f"mp_ver_{sufijo}", use_container_width=True):
+                    if op_id.strip().isdigit():
+                        res_v = mp_client.process_payment_notification(op_id.strip(), origen="manual_verify")
+                        if res_v.get("activated"):
+                            st.success(f"🎉 ¡Pago verificado! Plan **{res_v.get('plan')}** activado.")
+                            st.rerun()
+                        else:
+                            st.error(f"No se pudo activar: {res_v.get('error') or res_v.get('payment_status')}")
+                    else:
+                        st.warning("Ingresa solo el número de operación de Mercado Pago.")
 
 
 def mostrar_paywall(motivo: str = "", sufijo: str = ""):
@@ -1132,3 +1229,39 @@ if es_admin and idx_admin is not None:
                     )
                     st.success("✅ Membresía actualizada con éxito.")
                     st.rerun()
+
+        st.markdown("---")
+        st.markdown("#### 💳 Pagos Automáticos (Mercado Pago)")
+
+        if mp_client.is_configured():
+            modo_mp = "🧪 Sandbox / Prueba (TEST-)" if mp_client.is_sandbox() else "🟢 Producción (APP_USR-)"
+            st.success(f"Mercado Pago conectado — Modo: **{modo_mp}**")
+        else:
+            st.info(
+                "ℹ️ `MP_ACCESS_TOKEN` aún no configurado en `.env` / Secrets. "
+                "Mientras tanto podés operar con links estáticos (`MP_LINK_*`) o activar pagos manuales arriba."
+            )
+
+        pagos = get_recent_payments(30)
+        if not pagos:
+            st.caption("Todavía no hay pagos automáticos registrados en `pagos_mp`.")
+        else:
+            tabla_pagos = """
+            <table class='tabla-admin'>
+            <tr><th>Fecha</th><th>ID Pago MP</th><th>Abogado / Email</th><th>Plan</th><th>Monto</th><th>Estado</th><th>Origen</th></tr>
+            """
+            for pg in pagos:
+                titular = pg.get("nombre_completo") or pg.get("usuario_email") or pg.get("email_pagador") or "-"
+                estado_pg = str(pg.get("estado") or "")
+                est_cls = "badge-pro" if estado_pg == "approved" else "badge-vencido"
+                tabla_pagos += f"""<tr>
+                <td>{html.escape(str(pg.get('fecha_registro','')))}</td>
+                <td><b>{html.escape(str(pg.get('mp_payment_id','')))}</b></td>
+                <td>{html.escape(str(titular))}</td>
+                <td>{html.escape(str(pg.get('plan_asignado','')))}</td>
+                <td>${float(pg.get('monto') or 0):,.0f} {html.escape(str(pg.get('moneda','ARS')))}</td>
+                <td><span class='{est_cls}'>{html.escape(estado_pg)}</span></td>
+                <td>{html.escape(str(pg.get('origen','')))}</td>
+                </tr>"""
+            tabla_pagos += "</table>"
+            st.markdown(tabla_pagos, unsafe_allow_html=True)

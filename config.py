@@ -36,6 +36,48 @@ SAIJ_DOWNLOAD_URL    = SAIJ_BASE_URL + "/descarga-archivo"
 GEMINI_API_KEY      = _get_secret("GEMINI_API_KEY")
 DEFAULT_GEMINI_MODEL = _get_secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
+# Configuración de Pagos (Mercado Pago)
+MP_ACCESS_TOKEN     = _get_secret("MP_ACCESS_TOKEN")
+MP_WEBHOOK_SECRET   = _get_secret("MP_WEBHOOK_SECRET")
+APP_PUBLIC_URL      = _get_secret("APP_PUBLIC_URL", "http://localhost:8501").rstrip("/")
+MP_WEBHOOK_URL      = _get_secret("MP_WEBHOOK_URL")
+
+# Catálogo centralizado de planes (fuente única de verdad para precios, vigencia y links de respaldo)
+PLANS_CATALOG = {
+    "pro_mensual": {
+        "nombre": "PRO Local (Jujuy)",
+        "descripcion": "Suscripción mensual LEGAL IA PRO — Acceso a Poder Judicial de Jujuy",
+        "precio_ars": 38000,
+        "dias": 30,
+        "es_premium": False,
+        "static_link": _get_secret("MP_LINK_PRO"),
+    },
+    "estudio_pro": {
+        "nombre": "Estudio PRO Local (Jujuy)",
+        "descripcion": "Suscripción mensual Estudio PRO — Hasta 5 abogados (Jujuy)",
+        "precio_ars": 89000,
+        "dias": 30,
+        "es_premium": False,
+        "static_link": _get_secret("MP_LINK_ESTUDIO_PRO"),
+    },
+    "premium_mensual": {
+        "nombre": "PREMIUM Nacional (Jujuy + CSJN + SAIJ)",
+        "descripcion": "Suscripción mensual LEGAL IA PREMIUM — Jujuy + Corte Suprema + SAIJ",
+        "precio_ars": 69000,
+        "dias": 30,
+        "es_premium": True,
+        "static_link": _get_secret("MP_LINK_PREMIUM"),
+    },
+    "estudio_premium": {
+        "nombre": "Estudio PREMIUM Nacional",
+        "descripcion": "Suscripción mensual Estudio PREMIUM — Hasta 5 licencias (Jujuy + CSJN + SAIJ)",
+        "precio_ars": 149000,
+        "dias": 30,
+        "es_premium": True,
+        "static_link": _get_secret("MP_LINK_ESTUDIO_PREMIUM"),
+    },
+}
+
 # Headers HTTP estándar para simular peticiones legítimas del navegador
 DEFAULT_HEADERS = {
     "User-Agent":      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",

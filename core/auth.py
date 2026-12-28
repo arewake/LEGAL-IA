@@ -63,6 +63,23 @@ def init_db():
         FOREIGN KEY (usuario_id) REFERENCES usuarios (id)
     );
     """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS pagos_mp (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        mp_payment_id TEXT UNIQUE NOT NULL,
+        usuario_id INTEGER,
+        email_pagador TEXT,
+        plan_asignado TEXT NOT NULL,
+        monto REAL DEFAULT 0,
+        moneda TEXT DEFAULT 'ARS',
+        estado TEXT NOT NULL,
+        origen TEXT DEFAULT 'webhook',
+        raw_ref TEXT,
+        fecha_registro TEXT NOT NULL,
+        FOREIGN KEY (usuario_id) REFERENCES usuarios (id)
+    );
+    """)
     conn.commit()
 
     # Sembrar usuarios de prueba iniciales si la tabla está vacía
@@ -368,7 +385,139 @@ def get_all_users() -> List[Dict[str, Any]]:
     """Obtiene la lista de todos los usuarios para el panel de administración."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT id, email, nombre_completo, estudio_juridico, rol, plan, fecha_alta, fecha_vencimiento, consultas_realizadas, activo FROM usuarios ORDER BY id DESC")
+    cursor.execute(
+        "SELECT id, email, nombre_completo, estudio_juridico, rol, plan, fecha_alta, "
+        "fecha_vencimiento, consultas_realizadas, activo, precio_especial, nota_admin "
+        "FROM usuarios ORDER BY id DESC"
+    )
+    rows = cursor.fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
+    """Busca un usuario por su correo electrónico normalizado."""
+    if not email:
+        return None
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM usuarios WHERE email = ?", (email.strip().lower(),))
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def record_and_activate_payment(
+    mp_payment_id: str,
+    plan_asignado: str,
+    dias: int = 30,
+    usuario_id: Optional[int] = None,
+    email_pagador: str = "",
+    monto: float = 0.0,
+    moneda: str = "ARS",
+    estado: str = "approved",
+    origen: str = "webhook",
+    raw_ref: str = "",
+) -> Dict[str, Any]:
+    """
+    Registra un pago de Mercado Pago de forma idempotente y activa inmediatamente
+    la membresía del usuario correspondiente cuando el pago está aprobado.
+    """
+    payment_id_str = str(mp_payment_id).strip()
+    if not payment_id_str:
+        return {"activated": False, "error": "ID de pago vacío."}
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    # Evitar acreditar dos veces el mismo pago (idempotencia ante reintentos de webhook/redirect)
+    cursor.execute("SELECT id, estado, usuario_id FROM pagos_mp WHERE mp_payment_id = ?", (payment_id_str,))
+    existing = cursor.fetchone()
+    if existing and existing["estado"] == "approved":
+        conn.close()
+        return {
+            "activated": True,
+            "already_processed": True,
+            "usuario_id": existing["usuario_id"],
+            "plan": plan_asignado,
+        }
+
+    # Resolver usuario por ID o fallback por email
+    target_user = None
+    if usuario_id:
+        cursor.execute("SELECT * FROM usuarios WHERE id = ?", (int(usuario_id),))
+        row = cursor.fetchone()
+        if row:
+            target_user = dict(row)
+    if target_user is None and email_pagador:
+        cursor.execute("SELECT * FROM usuarios WHERE email = ?", (email_pagador.strip().lower(),))
+        row = cursor.fetchone()
+        if row:
+            target_user = dict(row)
+
+    ahora = datetime.now()
+    ahora_str = ahora.strftime("%Y-%m-%d %H:%M:%S")
+    resolved_uid = target_user["id"] if target_user else None
+
+    if existing:
+        cursor.execute(
+            "UPDATE pagos_mp SET usuario_id = ?, estado = ?, monto = ?, origen = ?, fecha_registro = ? WHERE mp_payment_id = ?",
+            (resolved_uid, estado, float(monto or 0), origen, ahora_str, payment_id_str),
+        )
+    else:
+        cursor.execute(
+            """
+            INSERT INTO pagos_mp (mp_payment_id, usuario_id, email_pagador, plan_asignado, monto, moneda, estado, origen, raw_ref, fecha_registro)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (payment_id_str, resolved_uid, email_pagador.strip().lower(), plan_asignado, float(monto or 0), moneda, estado, origen, raw_ref, ahora_str),
+        )
+
+    activated = False
+    nueva_venc_str = ""
+    if estado == "approved" and target_user is not None:
+        # Si el usuario ya tiene días vigentes en un plan pago (no trial/vencido), sumar días desde el vencimiento actual
+        base_dt = ahora
+        if target_user.get("plan") not in ("trial_gratis", "vencido"):
+            try:
+                venc_actual = datetime.strptime(target_user.get("fecha_vencimiento", ""), "%Y-%m-%d %H:%M:%S")
+                if venc_actual > ahora:
+                    base_dt = venc_actual
+            except Exception:
+                pass
+        nueva_venc_str = (base_dt + timedelta(days=int(dias))).strftime("%Y-%m-%d %H:%M:%S")
+        cursor.execute(
+            "UPDATE usuarios SET plan = ?, fecha_vencimiento = ?, activo = 1, consultas_limite = 999999 WHERE id = ?",
+            (plan_asignado, nueva_venc_str, target_user["id"]),
+        )
+        activated = True
+
+    conn.commit()
+    conn.close()
+    return {
+        "activated": activated,
+        "already_processed": False,
+        "usuario_id": resolved_uid,
+        "plan": plan_asignado,
+        "nueva_fecha_vencimiento": nueva_venc_str,
+        "error": None if target_user is not None else "Pago aprobado pero no se encontró un usuario coincidente.",
+    }
+
+
+def get_recent_payments(limit: int = 30) -> List[Dict[str, Any]]:
+    """Lista los últimos pagos registrados de Mercado Pago para el panel de administración."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT p.*, u.nombre_completo, u.email as usuario_email
+        FROM pagos_mp p
+        LEFT JOIN usuarios u ON u.id = p.usuario_id
+        ORDER BY p.id DESC
+        LIMIT ?
+        """,
+        (int(limit),),
+    )
     rows = cursor.fetchall()
     conn.close()
     return [dict(r) for r in rows]
