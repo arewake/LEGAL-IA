@@ -26,9 +26,27 @@ class BaseSAIJClient:
         self.session = requests.Session()
         self.session.headers.update({
             "User-Agent": DEFAULT_HEADERS["User-Agent"],
-            "Accept": "application/json, text/plain, */*",
+            "Accept": "application/json, text/javascript, */*; q=0.01",
             "Accept-Language": DEFAULT_HEADERS["Accept-Language"],
+            "Referer": f"{SAIJ_BASE_URL}/buscador/jurisprudencia",
+            "Origin": SAIJ_BASE_URL,
+            "X-Requested-With": "XMLHttpRequest",
         })
+        self._warmed_up = False
+
+    def _warmup_session(self):
+        """Visita la portada de SAIJ una vez por sesión para obtener cookies de sesión estándar."""
+        if self._warmed_up:
+            return
+        self._warmed_up = True
+        try:
+            self.session.get(
+                f"{SAIJ_BASE_URL}/",
+                headers={"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+                timeout=10,
+            )
+        except Exception:
+            pass
 
     @staticmethod
     def _sanitize_tokens(raw: str) -> List[str]:
@@ -144,6 +162,7 @@ class BaseSAIJClient:
         if not query or not query.strip():
             return {"total": 0, "items": []}
 
+        self._warmup_session()
         params = {
             "r": query.strip(),
             "o": offset,
@@ -154,6 +173,16 @@ class BaseSAIJClient:
         }
         try:
             res = self.session.get(SAIJ_SEARCH_URL, params=params, timeout=self.timeout)
+            if res.status_code == 403:
+                return {
+                    "total": 0,
+                    "items": [],
+                    "error": (
+                        "SAIJ rechazó la conexión (HTTP 403) desde la IP del servidor en la nube. "
+                        "El portal saij.gob.ar suele restringir accesos desde servidores de EE. UU. (Streamlit Cloud); "
+                        "para uso en producción con CSJN/SAIJ se requiere alojar el servidor en Argentina/Sudamérica o usar la app local."
+                    ),
+                }
             if res.status_code != 200:
                 return {"total": 0, "items": [], "error": f"SAIJ HTTP {res.status_code}"}
             data = res.json()
